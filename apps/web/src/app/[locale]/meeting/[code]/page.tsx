@@ -22,6 +22,7 @@ import {
   useMeetingSessionContext,
 } from "@/components/meeting/contexts/MeetingSessionContext";
 import { useBreakoutSync } from "@/hooks/useBreakoutSync";
+import { useSocket } from "@/hooks/useSocket";
 import { MeetingWhiteboardProvider } from "@/components/meeting/contexts/MeetingWhiteboardContext";
 
 function MeetingPageContent() {
@@ -278,6 +279,28 @@ export default function MeetingPage() {
 function RoomContentGuard({ meetingData, meetingCode }: any) {
   const t = useTranslations("meeting.meeting_page");
   const room = useRoomContext();
+  const socket = useSocket();
+
+  // Quản lý vòng đời phòng socket của cuộc họp (join khi vào phòng, re-join khi reconnect, chỉ leave khi thực sự rời phòng)
+  useEffect(() => {
+    if (!meetingCode) return;
+
+    const joinMeetingRoom = () => {
+      socket.emit("join_meeting", { meetingCode });
+    };
+
+    socket.on("connect", joinMeetingRoom);
+    if (socket.connected) {
+      joinMeetingRoom();
+    } else {
+      socket.connect();
+    }
+
+    return () => {
+      socket.off("connect", joinMeetingRoom);
+      socket.emit("leave_meeting", { meetingCode });
+    };
+  }, [meetingCode, socket]);
 
   // Lắng nghe các sự kiện breakout
   useBreakoutSync();

@@ -1,4 +1,4 @@
-const { ipcMain, Notification } = require("electron");
+const { BrowserWindow, ipcMain, Notification } = require("electron");
 const { io } = require("socket.io-client");
 const {
   DEFAULT_SOCKET_URL,
@@ -15,8 +15,22 @@ const {
 
 let mainSocket = null;
 let activeUserId = null;
+const activeMeetingCodes = new Set();
 let currentSocketConnectedUrl = "";
 let currentServerUrl = DEFAULT_SOCKET_URL;
+
+/**
+ * Broadcasts an IPC socket event to every active BrowserWindow (mainWindow, meetingWindow, whiteboard, etc.).
+ * Ensures popup meeting windows receive realtime events such as poll updates and MLS signals.
+ */
+function broadcastToAllWindows(channel, ...args) {
+  const windows = BrowserWindow.getAllWindows();
+  for (const win of windows) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(channel, ...args);
+    }
+  }
+}
 
 /**
  * Displays native OS notifications when the application is running in the background.
@@ -160,21 +174,18 @@ function initMainSocket(targetUrl) {
 
   mainSocket.on("connect", () => {
     console.log(`[Main-Socket] Connected successfully. Socket ID: ${mainSocket.id}`);
-    const win = getMainWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("socket:connect");
-    }
+    broadcastToAllWindows("socket:connect");
     if (activeUserId) {
       mainSocket.emit("join_user_room", activeUserId);
+    }
+    for (const meetingCode of activeMeetingCodes) {
+      mainSocket.emit("join_meeting", { meetingCode });
     }
   });
 
   mainSocket.on("disconnect", (reason) => {
     console.log(`[Main-Socket] Disconnected. Reason: ${reason}`);
-    const win = getMainWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("socket:disconnect", reason);
-    }
+    broadcastToAllWindows("socket:disconnect", reason);
   });
 
   mainSocket.on("connect_error", (error) => {
@@ -182,18 +193,12 @@ function initMainSocket(targetUrl) {
       `[Main-Socket] Connection error: ${error.message}`,
       error.description ? `(description: ${error.description})` : "",
     );
-    const win = getMainWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("socket:error", error.message);
-    }
+    broadcastToAllWindows("socket:error", error.message);
   });
 
-  // Forward all incoming server events to the Next.js renderer process
+  // Forward all incoming server events to every active Electron BrowserWindow (main + meeting + whiteboard)
   mainSocket.onAny((eventName, ...args) => {
-    const win = getMainWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send("socket:event", eventName, ...args);
-    }
+    broadcastToAllWindows("socket:event", eventName, ...args);
   });
 
   // Background notifications listener
@@ -224,6 +229,12 @@ function setupSocketIpc() {
 
     if (eventName === "join_user_room" && args && args[0]) {
       activeUserId = args[0];
+    } else if (eventName === "join_meeting" && args && args[0]) {
+      const code = typeof args[0] === "string" ? args[0] : args[0]?.meetingCode;
+      if (code) activeMeetingCodes.add(code);
+    } else if (eventName === "leave_meeting" && args && args[0]) {
+      const code = typeof args[0] === "string" ? args[0] : args[0]?.meetingCode;
+      if (code) activeMeetingCodes.delete(code);
     }
 
     mainSocket.emit(eventName, ...(args || []));

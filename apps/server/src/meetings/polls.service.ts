@@ -219,31 +219,77 @@ export class PollsService {
       }
     }
 
-    // Tối ưu hóa: Kiểm tra xem user đã từng vote trước đó chưa
+    // Tối ưu hóa: Đọc trạng thái cũ từ Redis/MongoDB và đảm bảo lấy đủ tên + avatar TRƯỚC khi ghi ngược lại Redis
+    const DEFAULT_VOTER_NAME = "Người tham gia";
     let hasVotedBefore = false;
-    let voterName = "Người tham gia";
+    let prevOptionIds: string[] = [];
+    let voterName = "";
     let voterAvatar = "";
 
     const pollIdStr = poll._id.toString();
 
-    // 1. Cập nhật bộ đếm nguyên tử In-Memory trên Redis nếu Redis sẵn sàng
+    // 1. Đọc thông tin vote trước đó từ Redis (nếu Redis sẵn sàng)
     if (this.redisService.isReady) {
       const prevVoterDataStr = await this.redisService.hget(
         `poll:${pollIdStr}:voters`,
         userId,
       );
 
-      let prevOptionIds: string[] = [];
       if (prevVoterDataStr) {
         try {
           const parsed = JSON.parse(prevVoterDataStr);
-          prevOptionIds = parsed.optionIds || [];
+          prevOptionIds = Array.isArray(parsed.optionIds)
+            ? parsed.optionIds
+            : [];
           hasVotedBefore = true;
-          voterName = parsed.name || voterName;
-          voterAvatar = parsed.avatar || voterAvatar;
+          if (parsed.name && parsed.name !== DEFAULT_VOTER_NAME) {
+            voterName = parsed.name;
+          }
+          if (parsed.avatar) {
+            voterAvatar = parsed.avatar;
+          }
         } catch {}
       }
+    }
 
+    // 2. Dự phòng từ MongoDB nếu Redis chưa có hoặc cache cũ từng lưu tên mặc định
+    for (const opt of poll.options) {
+      if (Array.isArray(opt.voters)) {
+        const v = opt.voters.find((voter: any) => voter.userId === userId);
+        if (v) {
+          if (!hasVotedBefore) {
+            prevOptionIds.push(opt.id);
+          }
+          if (!voterName && v.name && v.name !== DEFAULT_VOTER_NAME) {
+            voterName = v.name;
+          }
+          if (!voterAvatar && v.avatar) {
+            voterAvatar = v.avatar;
+          }
+        }
+      }
+    }
+    if (prevOptionIds.length > 0) {
+      hasVotedBefore = true;
+    }
+
+    // 3. Nếu chưa có tên thật (lần vote đầu hoặc cache cũ bị thiếu), query User từ DB TRƯỚC khi ghi Redis
+    if (!voterName) {
+      const user = await this.userModel
+        .findOne({ supabaseId: userId })
+        .select("displayName email avatarUrl")
+        .lean()
+        .exec();
+      if (user) {
+        voterName = user.displayName || user.email || DEFAULT_VOTER_NAME;
+        voterAvatar = user.avatarUrl || "";
+      } else {
+        voterName = DEFAULT_VOTER_NAME;
+      }
+    }
+
+    // 4. Cập nhật bộ đếm nguyên tử & lưu chi tiết voter (đã có tên + avatar thật) vào Redis
+    if (this.redisService.isReady) {
       // Giảm atomic counter của những options bị bỏ chọn
       for (const oldOpt of prevOptionIds) {
         if (!optionIds.includes(oldOpt)) {
@@ -258,7 +304,6 @@ export class PollsService {
         }
       }
 
-      // Cập nhật chi tiết voter vào Redis Hash
       await this.redisService.hset(
         `poll:${pollIdStr}:voters`,
         userId,
@@ -274,35 +319,8 @@ export class PollsService {
       await this.redisService.expire(`poll:${pollIdStr}:voters`, 86400);
     }
 
-    if (!hasVotedBefore) {
-      for (const opt of poll.options) {
-        if (Array.isArray(opt.voters)) {
-          const v = opt.voters.find((voter: any) => voter.userId === userId);
-          if (v) {
-            hasVotedBefore = true;
-            voterName = v.name || voterName;
-            voterAvatar = v.avatar || voterAvatar;
-            break;
-          }
-        }
-      }
-    }
-
-    // Nếu chưa từng có trong poll, mới cần query DB tìm thông tin user
-    if (!hasVotedBefore && voterName === "Người tham gia") {
-      const user = await this.userModel
-        .findOne({ supabaseId: userId })
-        .select("displayName email avatarUrl")
-        .lean()
-        .exec();
-      if (user) {
-        voterName = user.displayName || user.email || voterName;
-        voterAvatar = user.avatarUrl || "";
-      }
-    }
-
-    // CẬP NHẬT NGUYÊN TỬ (ATOMIC UPDATE) - CHỐNG RACE CONDITION
-    // 1. Chỉ gọi $pull khi user ĐÃ TỪNG VOTE trước đó (Tiết kiệm 50% thao tác ghi MongoDB khi 200 users vote lần đầu)
+    // 5. CẬP NHẬT NGUYÊN TỬ (ATOMIC UPDATE) TRÊN MONGODB - CHỐNG RACE CONDITION
+    // Chỉ gọi $pull khi user ĐÃ TỪNG VOTE trước đó (Tiết kiệm 50% thao tác ghi MongoDB khi 200 users vote lần đầu)
     if (hasVotedBefore) {
       await this.pollModel.updateOne(
         { _id: poll._id },
@@ -310,23 +328,25 @@ export class PollsService {
       );
     }
 
-    // 2. Thêm người dùng vào các lựa chọn đã chọn (nguyên tử với arrayFilters, không dùng poll.save())
-    await this.pollModel.updateOne(
-      { _id: poll._id },
-      {
-        $push: {
-          "options.$[elem].voters": {
-            userId,
-            name: voterName,
-            avatar: voterAvatar,
-            votedAt: new Date(),
+    // Thêm người dùng vào các lựa chọn đã chọn (nguyên tử với arrayFilters, không dùng poll.save())
+    if (optionIds.length > 0) {
+      await this.pollModel.updateOne(
+        { _id: poll._id },
+        {
+          $push: {
+            "options.$[elem].voters": {
+              userId,
+              name: voterName,
+              avatar: voterAvatar,
+              votedAt: new Date(),
+            },
           },
         },
-      },
-      {
-        arrayFilters: [{ "elem.id": { $in: optionIds } }],
-      }
-    );
+        {
+          arrayFilters: [{ "elem.id": { $in: optionIds } }],
+        }
+      );
+    }
 
     const updatedPoll = await this.pollModel.findById(poll._id).lean().exec();
 

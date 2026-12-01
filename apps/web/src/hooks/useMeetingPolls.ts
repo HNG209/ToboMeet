@@ -17,13 +17,13 @@ export function useMeetingPolls(meetingCode: string) {
     isLoading,
     isFetching,
     refetch,
-  } = useGetPollsQuery({ meetingCode }, { skip: !meetingCode });
+  } = useGetPollsQuery(
+    { meetingCode },
+    { skip: !meetingCode, refetchOnMountOrArgChange: true },
+  );
 
   useEffect(() => {
     if (!meetingCode) return;
-
-    // Đăng ký tham gia room socket của meeting
-    socket.emit("join_meeting", { meetingCode });
 
     const handleCreated = (newPoll: PollResponse) => {
       if (newPoll.meetingCode === meetingCode) {
@@ -45,6 +45,8 @@ export function useMeetingPolls(meetingCode: string) {
             const index = draft.findIndex((p) => p._id === updatedPoll._id);
             if (index !== -1) {
               draft[index] = updatedPoll;
+            } else {
+              draft.unshift(updatedPoll);
             }
           }),
         );
@@ -82,7 +84,6 @@ export function useMeetingPolls(meetingCode: string) {
       socket.off("poll_voted", handleVoted);
       socket.off("poll_closed", handleClosed);
       socket.off("poll_deleted", handleDeleted);
-      socket.emit("leave_meeting", { meetingCode });
     };
   }, [meetingCode, socket, dispatch]);
 
@@ -93,4 +94,3 @@ export function useMeetingPolls(meetingCode: string) {
     refetch,
   };
 }
-
