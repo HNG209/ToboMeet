@@ -20,6 +20,7 @@ import { useTranslations } from "next-intl";
 import { useRoomSettings } from "@/hooks/useRoomSettings";
 import { useBreakoutTimer } from "@/hooks/useBreakoutTimer";
 import { useIsElectron } from "@/hooks/useIsElectron";
+import DesktopWindowControls from "@/components/common/DesktopWindowControls";
 
 export default function MeetingRoomContent({
   meetingCode,
@@ -241,143 +242,159 @@ export default function MeetingRoomContent({
   }, [room]);
 
   return (
-    <div
-      className={`flex flex-row w-screen bg-[#0d0d10] text-slate-100 overflow-hidden font-sans fixed inset-x-0 bottom-0 ${
-        isElectron ? "top-8" : "top-0"
-      }`}
-    >
-      {/* MAIN MEETING COLUMN (Header, Video Grid, Toolbar) */}
-      <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden transition-all duration-300">
-        <header className="relative z-50 h-12 shrink-0 px-4 flex items-center justify-between bg-[#111113] border-b border-[#232328]">
-          <div className="flex items-center gap-2 min-w-0">
-            {isBreakoutRoom && <Blocks size={16} className="text-blue-400 shrink-0" />}
+    <div className="flex flex-col w-screen bg-[#0d0d10] text-slate-100 overflow-hidden font-sans fixed inset-0">
+      {/* HEADER CHÍNH TOÀN CHIỀU RỘNG Ở TRÊN CÙNG (Chứa tên kênh + 3 nút điều khiển cửa sổ khi trên Desktop) */}
+      <header
+        style={
+          isElectron
+            ? ({ WebkitAppRegion: "drag" } as React.CSSProperties)
+            : undefined
+        }
+        className="relative z-50 h-12 shrink-0 pl-4 pr-2 flex items-center justify-between bg-[#111113] border-b border-[#232328] select-none"
+      >
+        <div
+          style={
+            isElectron
+              ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties)
+              : undefined
+          }
+          className="flex items-center gap-2 min-w-0"
+        >
+          {isBreakoutRoom && <Blocks size={16} className="text-blue-400 shrink-0" />}
 
-            {/* Cụm tên phòng / kênh và biểu tượng khiên an toàn */}
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-sm font-semibold tracking-tight flex items-center gap-1.5 text-slate-100 truncate">
-                {displayTitle}
-                {isBreakoutRoom && timeDisplay && (
-                  <span className="ml-1 px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[11px]">
-                    {timeDisplay}
-                  </span>
-                )}
-              </span>
-
-              {/* Biểu tượng khiên mã hoá an toàn - kéo gần lại tên */}
-              {isE2EE && (
-                <div className="relative group flex items-center">
-                  <button
-                    type="button"
-                    className="p-1 rounded-md text-emerald-400 hover:text-emerald-300 hover:bg-white/5 transition-colors cursor-pointer focus:outline-none flex items-center justify-center"
-                    aria-label={t("e2ee_aria_label", {
-                      defaultValue: "Mã hoá đầu cuối an toàn",
-                    })}
-                  >
-                    <ShieldCheck size={15} className="text-emerald-400" />
-                  </button>
-
-                  {/* Tooltip hiển thị khi hover */}
-                  <div className="absolute left-0 top-full mt-1.5 hidden group-hover:flex items-center px-2.5 py-1 bg-[#1c1c1f] border border-[#2e2e34] rounded-lg shadow-xl z-50 pointer-events-none whitespace-nowrap animate-in fade-in zoom-in-95 duration-150">
-                    <span className="text-[11px] text-slate-200">
-                      {t("e2ee_tooltip", {
-                        defaultValue: "Cuộc họp đã được mã hoá đầu cuối an toàn",
-                      })}
-                    </span>
-                  </div>
-                </div>
+          {/* Cụm tên phòng / kênh và biểu tượng khiên an toàn */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-sm font-semibold tracking-tight flex items-center gap-1.5 text-slate-100 truncate">
+              {displayTitle}
+              {isBreakoutRoom && timeDisplay && (
+                <span className="ml-1 px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[11px]">
+                  {timeDisplay}
+                </span>
               )}
-            </div>
+            </span>
 
-            {/* Trạng thái ghi hình cạnh tên phòng chính */}
-            {isRecording && !isBreakoutRoom && (
-              <div
-                className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold select-none shadow-sm shadow-red-600/30 tracking-wider animate-fade-in ml-1"
-                title={t("toolbar.recording_in_progress")}
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-white shrink-0"></span>
-                <span>REC</span>
+            {/* Biểu tượng khiên mã hoá an toàn - kéo gần lại tên */}
+            {isE2EE && (
+              <div className="relative group flex items-center">
+                <button
+                  type="button"
+                  className="p-1 rounded-md text-emerald-400 hover:text-emerald-300 hover:bg-white/5 transition-colors cursor-pointer focus:outline-none flex items-center justify-center"
+                  aria-label={t("e2ee_aria_label", {
+                    defaultValue: "Mã hoá đầu cuối an toàn",
+                  })}
+                >
+                  <ShieldCheck size={15} className="text-emerald-400" />
+                </button>
+
+                {/* Tooltip hiển thị khi hover */}
+                <div className="absolute left-0 top-full mt-1.5 hidden group-hover:flex items-center px-2.5 py-1 bg-[#1c1c1f] border border-[#2e2e34] rounded-lg shadow-xl z-50 pointer-events-none whitespace-nowrap animate-in fade-in zoom-in-95 duration-150">
+                  <span className="text-[11px] text-slate-200">
+                    {t("e2ee_tooltip", {
+                      defaultValue: "Cuộc họp đã được mã hoá đầu cuối an toàn",
+                    })}
+                  </span>
+                </div>
               </div>
             )}
           </div>
-        </header>
 
-        <main className="flex-1 flex overflow-hidden relative min-h-0 w-full bg-[#0a0a0c]">
-          <CustomVideoGrid />
-        </main>
-
-        <div className="shrink-0 w-full relative z-[500]">
-          {/* MODAL CHỌN MÀN HÌNH CHIA SẺ (CHỈ HIỂN THỊ KHI CHẠY TRÊN ELECTRON) */}
-          {screenSources.length > 0 && (
-            <div className="fixed inset-0 z-9999 flex items-center justify-center bg-black/80 p-4">
-              <div className="bg-[#222] border border-[#444] rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[85vh]">
-                <div className="p-4 border-b border-slate-800 flex justify-between items-center shrink-0">
-                  <h2 className="text-lg font-bold text-slate-100">
-                    {t("screen_share_modal.title")}
-                  </h2>
-                  <button
-                    onClick={() => handleSelectSource(null)}
-                    className="p-2 bg-[#333] hover:bg-slate-700 rounded-lg text-slate-400 transition-colors"
-                  >
-                    <X size={20} />
-                  </button>
-                </div>
-
-                <div className="p-6 overflow-y-auto custom-scrollbar">
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-6">
-                    {screenSources.map((source) => (
-                      <div
-                        key={source.id}
-                        onClick={() => handleSelectSource(source.id)}
-                        className="flex flex-col gap-3 p-3 bg-slate-800/50 hover:bg-slate-700/80 border border-slate-700 hover:border-emerald-500/50 rounded-xl cursor-pointer transition-all group"
-                      >
-                        <div className="aspect-video bg-black rounded-lg overflow-hidden border border-slate-900 group-hover:shadow-lg">
-                          <img
-                            src={source.thumbnail}
-                            alt={source.name}
-                            className="w-full h-full object-cover"
-                          />
-                        </div>
-                        <span className="text-sm font-medium text-slate-300 text-center truncate px-2">
-                          {source.name}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="p-4 border-t border-slate-800 flex justify-end shrink-0 bg-slate-900/50 rounded-b-2xl">
-                  <button
-                    onClick={() => handleSelectSource(null)}
-                    className="px-6 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition-colors"
-                  >
-                    {t("screen_share_modal.cancel")}
-                  </button>
-                </div>
-              </div>
+          {/* Trạng thái ghi hình cạnh tên phòng chính */}
+          {isRecording && !isBreakoutRoom && (
+            <div
+              className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold select-none shadow-sm shadow-red-600/30 tracking-wider animate-fade-in ml-1"
+              title={t("toolbar.recording_in_progress")}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-white shrink-0"></span>
+              <span>REC</span>
             </div>
           )}
-
-          <CustomToolbar
-            meetingCode={meetingCode || ""}
-            hasUnreadChat={hasUnreadChat}
-            activeTab={isSidebarOpen ? sidebarTab : null}
-            isLiveCaptionEnabled={isLiveCaptionEnabled}
-            onToggleLiveCaption={handleToggleLiveCaption}
-            onCreatePoll={() => setIsCreatePollOpen(true)}
-            onToggleSidebar={(tab) => {
-              if (isSidebarOpen && sidebarTab === tab) setIsSidebarOpen(false);
-              else {
-                setSidebarTab(tab);
-                setIsSidebarOpen(true);
-              }
-            }}
-          />
         </div>
-      </div>
 
-      {/* SIDEBAR CỤM CHAT, PARTICIPANTS & POLLS NẰM NGOÀI CÙNG */}
-      {isSidebarOpen && (
-        <aside className="fixed inset-0 z-50 flex flex-col bg-[#111113] lg:static lg:w-[360px] xl:w-[380px] lg:z-auto lg:border-l lg:border-[#232328] shadow-2xl transition-all duration-300 ease-in-out shrink-0 h-full">
+        {/* 3 nút điều khiển cửa sổ Electron Desktop (tự ẩn trên Web) */}
+        <DesktopWindowControls variant="dark" />
+      </header>
+
+      {/* PHẦN THÂN BÊN DƯỚI HEADER CHÍNH: Video/Toolbar (trái) + Sidebar Chat/Poll/Phụ đề/Thành viên (phải) */}
+      <div className="flex-1 flex flex-row min-h-0 overflow-hidden relative">
+        {/* MAIN MEETING COLUMN (Video Grid, Toolbar) */}
+        <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden transition-all duration-300">
+          <main className="flex-1 flex overflow-hidden relative min-h-0 w-full bg-[#0a0a0c]">
+            <CustomVideoGrid />
+          </main>
+
+          <div className="shrink-0 w-full relative z-[500]">
+            {/* MODAL CHỌN MÀN HÌNH CHIA SẺ (CHỈ HIỂN THỊ KHI CHẠY TRÊN ELECTRON) */}
+            {screenSources.length > 0 && (
+              <div className="fixed inset-0 z-9999 flex items-center justify-center bg-black/80 p-4">
+                <div className="bg-[#222] border border-[#444] rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[85vh]">
+                  <div className="p-4 border-b border-slate-800 flex justify-between items-center shrink-0">
+                    <h2 className="text-lg font-bold text-slate-100">
+                      {t("screen_share_modal.title")}
+                    </h2>
+                    <button
+                      onClick={() => handleSelectSource(null)}
+                      className="p-2 bg-[#333] hover:bg-slate-700 rounded-lg text-slate-400 transition-colors"
+                    >
+                      <X size={20} />
+                    </button>
+                  </div>
+
+                  <div className="p-6 overflow-y-auto custom-scrollbar">
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-6">
+                      {screenSources.map((source) => (
+                        <div
+                          key={source.id}
+                          onClick={() => handleSelectSource(source.id)}
+                          className="flex flex-col gap-3 p-3 bg-slate-800/50 hover:bg-slate-700/80 border border-slate-700 hover:border-emerald-500/50 rounded-xl cursor-pointer transition-all group"
+                        >
+                          <div className="aspect-video bg-black rounded-lg overflow-hidden border border-slate-900 group-hover:shadow-lg">
+                            <img
+                              src={source.thumbnail}
+                              alt={source.name}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <span className="text-sm font-medium text-slate-300 text-center truncate px-2">
+                            {source.name}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-4 border-t border-slate-800 flex justify-end shrink-0 bg-slate-900/50 rounded-b-2xl">
+                    <button
+                      onClick={() => handleSelectSource(null)}
+                      className="px-6 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition-colors"
+                    >
+                      {t("screen_share_modal.cancel")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <CustomToolbar
+              meetingCode={meetingCode || ""}
+              hasUnreadChat={hasUnreadChat}
+              activeTab={isSidebarOpen ? sidebarTab : null}
+              isLiveCaptionEnabled={isLiveCaptionEnabled}
+              onToggleLiveCaption={handleToggleLiveCaption}
+              onCreatePoll={() => setIsCreatePollOpen(true)}
+              onToggleSidebar={(tab) => {
+                if (isSidebarOpen && sidebarTab === tab) setIsSidebarOpen(false);
+                else {
+                  setSidebarTab(tab);
+                  setIsSidebarOpen(true);
+                }
+              }}
+            />
+          </div>
+        </div>
+
+        {/* SIDEBAR CỤM CHAT, PARTICIPANTS, POLLS & CAPTIONS NẰM BÊN DƯỚI HEADER CHÍNH */}
+        {isSidebarOpen && (
+          <aside className="fixed inset-x-0 bottom-0 top-12 z-50 flex flex-col bg-[#111113] lg:static lg:w-[360px] xl:w-[380px] lg:z-auto lg:border-l lg:border-[#232328] shadow-2xl transition-all duration-300 ease-in-out shrink-0 h-full">
           {/* Header đồng bộ chiều cao (h-12) và cỡ chữ (text-sm) liền mạch với header chính của MeetingRoomContent */}
           <div className="h-12 px-4 flex items-center justify-between border-b border-[#232328] bg-[#111113] shrink-0">
             <div className="flex items-center gap-2 text-slate-100 min-w-0">
@@ -436,6 +453,7 @@ export default function MeetingRoomContent({
           </div>
         </aside>
       )}
+      </div>
 
       {/* MODAL TẠO BÌNH CHỌN CHO HOST/ADMIN (CHỈ Ở PHÒNG CHÍNH) */}
       {!isBreakoutRoom && (

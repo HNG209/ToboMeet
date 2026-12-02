@@ -32,42 +32,10 @@ export default function DesktopTitleBar() {
     return null;
   }
 
-  // 2. Nếu đang ở các popup window riêng biệt như bảng trắng /whiteboard -> Ẩn thanh này
-  if (pathname.includes("/whiteboard")) {
+  // 2. Nếu đang ở các popup window riêng biệt như bảng trắng /whiteboard hoặc trang /meeting
+  // (trang /meeting tích hợp trực tiếp 3 nút cửa sổ vào header chính / overlay phòng chờ) -> Ẩn thanh TitleBar phụ này.
+  if (pathname.includes("/whiteboard") || pathname.includes("/meeting")) {
     return null;
-  }
-
-  const isMeetingRoute = pathname.includes("/meeting");
-
-  // Giao diện thanh tiêu đề tối màu cho trang Meeting
-  if (isMeetingRoute) {
-    return (
-      <div
-        style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
-        className="h-8 bg-[#111113] border-b border-[#232328] px-3 flex items-center justify-between shrink-0 select-none z-[9999] sticky top-0 w-full"
-      >
-        {/* Góc trái: Logo và Tên ứng dụng trên nền tối */}
-        <div
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-          className="flex items-center gap-2"
-        >
-          <div className="w-4 h-4 rounded bg-brand-600 flex items-center justify-center text-white">
-            <Video className="w-2.5 h-2.5 fill-white/20" />
-          </div>
-          <span className="text-xs font-semibold text-slate-300 tracking-tight">
-            ToboMeet Meeting
-          </span>
-        </div>
-
-        {/* Góc phải: Nút điều khiển cửa sổ dark theme */}
-        <div
-          style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
-          className="flex items-center"
-        >
-          <DesktopWindowControls variant="dark" />
-        </div>
-      </div>
-    );
   }
 
   // Giao diện thanh tiêu đề sáng màu cho các trang còn lại (Admin, Login, Register, ...)

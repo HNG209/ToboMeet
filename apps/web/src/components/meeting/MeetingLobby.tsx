@@ -11,11 +11,96 @@ import {
   ChevronDown,
   ShieldCheck,
   AlertCircle,
+  Check,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import { useMeetingSessionContext } from "./contexts/MeetingSessionContext";
 import { useCanStartMeetingQuery } from "@/lib/redux/api/meetingsApi";
+import DesktopWindowControls from "@/components/common/DesktopWindowControls";
+import { useIsElectron } from "@/hooks/useIsElectron";
+
+interface DeviceSelectOption {
+  value: string;
+  label: string;
+}
+
+function LobbyDeviceSelect({
+  label,
+  value,
+  options,
+  placeholder,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: DeviceSelectOption[];
+  placeholder: string;
+  onChange: (val: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const selectedOption = options.find((opt) => opt.value === value);
+  const displayLabel = selectedOption?.label || placeholder;
+
+  return (
+    <div className={`relative ${open ? "z-40" : "z-10"}`}>
+      <label className="block text-[13px] font-medium text-slate-400 mb-1.5">
+        {label}
+      </label>
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        className={`w-full flex items-center justify-between gap-2 text-sm text-white bg-white/5 hover:bg-white/[0.08] border rounded-xl px-3.5 py-2.5 focus:outline-none transition-all cursor-pointer active:scale-[0.99] ${
+          open
+            ? "border-brand-500/60 ring-1 ring-brand-500/30"
+            : "border-white/10 hover:border-white/20"
+        }`}
+      >
+        <span className="truncate text-left">{displayLabel}</span>
+        <ChevronDown
+          size={15}
+          className={`shrink-0 transition-transform duration-200 ${
+            open ? "rotate-180 text-brand-400" : "text-slate-400"
+          }`}
+        />
+      </button>
+
+      {open && (
+        <>
+          <div
+            className="fixed inset-0 z-[60]"
+            onClick={() => setOpen(false)}
+          />
+          <div className="absolute inset-x-0 top-full mt-2 bg-[#18181c] rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.55)] border border-white/10 p-1.5 z-[70] max-h-56 overflow-y-auto custom-scrollbar animate-in fade-in zoom-in-95 duration-150">
+            {options.map((opt) => {
+              const isSelected = opt.value === value;
+              return (
+                <button
+                  key={opt.value || opt.label}
+                  type="button"
+                  onClick={() => {
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-semibold rounded-xl transition-all text-left cursor-pointer ${
+                    isSelected
+                      ? "bg-brand-500/15 text-brand-400 font-bold"
+                      : "text-slate-300 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  <span className="truncate">{opt.label}</span>
+                  {isSelected && (
+                    <Check size={14} className="shrink-0 text-brand-400" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
 
 interface MeetingLobbyProps {
   meetingCode: string;
@@ -65,6 +150,7 @@ export default function MeetingLobby({
   isJoining,
 }: MeetingLobbyProps) {
   const t = useTranslations("meeting.lobby");
+  const isElectron = useIsElectron();
   const { handleJoinByCode } = useMeetingSessionContext();
 
   const { data: canStartData, isLoading: isCheckingCanStart } =
@@ -206,6 +292,15 @@ export default function MeetingLobby({
 
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#0a0a0a] flex items-center justify-center p-4 lg:p-8 font-sans">
+      {/* Floating Desktop Window Controls (nền trong suốt ở góc phải trên cùng khi đang ở Lobby) */}
+      {isElectron && (
+        <div
+          style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+          className="fixed top-0 inset-x-0 h-10 z-50 flex items-center justify-end px-2 bg-transparent select-none"
+        >
+          <DesktopWindowControls variant="dark" />
+        </div>
+      )}
       <style>{`
         @keyframes smoothFadeIn {
           0% { opacity: 0; }
@@ -250,7 +345,7 @@ export default function MeetingLobby({
 
       {/* Card chính */}
       <div className="relative z-10 w-full max-w-5xl animate-fade-in">
-        <div className="rounded-3xl border border-white/10 bg-[#121214]/90 backdrop-blur-xl shadow-2xl shadow-black/40 overflow-hidden">
+        <div className="rounded-3xl border border-white/10 bg-[#121214]/90 backdrop-blur-xl shadow-2xl shadow-black/40 overflow-visible">
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-6 lg:px-8 py-5 border-b border-white/5 animate-slide-up-1">
             <div>
@@ -260,10 +355,10 @@ export default function MeetingLobby({
               <p className="text-sm text-slate-400 mt-0.5">{t("subtitle")}</p>
             </div>
             <div className="flex items-center gap-2 self-start sm:self-auto px-3.5 py-1.5 rounded-full bg-white/5 border border-white/10">
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-slate-400">
                 {t("meeting_code")}
               </span>
-              <span className="text-sm font-semibold font-mono text-brand-400 tracking-wide">
+              <span className="text-sm font-semibold font-mono text-white tracking-wide">
                 {meetingCode}
               </span>
             </div>
@@ -344,83 +439,50 @@ export default function MeetingLobby({
                   />
                 </div>
 
-                <div className="relative">
-                  <label className="block text-[13px] font-medium text-slate-400 mb-1.5">
-                    {t("mic_label")}
-                  </label>
-                  <select
-                    value={selectedMicId}
-                    onChange={(e) => setSelectedMicId(e.target.value)}
-                    className="w-full appearance-none truncate text-sm text-white bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5 pr-10 focus:outline-none focus:border-brand-500/60 focus:ring-1 focus:ring-brand-500/30 transition-all cursor-pointer"
-                  >
-                    {audioDevices.map((device) => (
-                      <option
-                        key={device.deviceId}
-                        value={device.deviceId}
-                        className="bg-[#1c1c1e] text-white"
-                      >
-                        {device.label || t("default_mic")}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="absolute right-3.5 top-[38px] pointer-events-none text-slate-500">
-                    <ChevronDown size={15} />
-                  </div>
-                </div>
+                <LobbyDeviceSelect
+                  label={t("mic_label")}
+                  value={selectedMicId}
+                  placeholder={t("default_mic")}
+                  options={
+                    audioDevices.length > 0
+                      ? audioDevices.map((d) => ({
+                          value: d.deviceId,
+                          label: d.label || t("default_mic"),
+                        }))
+                      : [{ value: "", label: t("default_mic") }]
+                  }
+                  onChange={(val) => setSelectedMicId(val)}
+                />
 
-                <div className="relative">
-                  <label className="block text-[13px] font-medium text-slate-400 mb-1.5">
-                    {t("speaker_label")}
-                  </label>
-                  <select
-                    value={selectedSpeakerId}
-                    onChange={(e) => setSelectedSpeakerId(e.target.value)}
-                    className="w-full appearance-none truncate text-sm text-white bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5 pr-10 focus:outline-none focus:border-brand-500/60 focus:ring-1 focus:ring-brand-500/30 transition-all cursor-pointer"
-                  >
-                    {audioOutputDevices.length > 0 ? (
-                      audioOutputDevices.map((device) => (
-                        <option
-                          key={device.deviceId}
-                          value={device.deviceId}
-                          className="bg-[#1c1c1e] text-white"
-                        >
-                          {device.label || t("default_speaker")}
-                        </option>
-                      ))
-                    ) : (
-                      <option value="" className="bg-[#1c1c1e] text-white">
-                        {t("default_speaker")}
-                      </option>
-                    )}
-                  </select>
-                  <div className="absolute right-3.5 top-[38px] pointer-events-none text-slate-500">
-                    <ChevronDown size={15} />
-                  </div>
-                </div>
+                <LobbyDeviceSelect
+                  label={t("speaker_label")}
+                  value={selectedSpeakerId}
+                  placeholder={t("default_speaker")}
+                  options={
+                    audioOutputDevices.length > 0
+                      ? audioOutputDevices.map((d) => ({
+                          value: d.deviceId,
+                          label: d.label || t("default_speaker"),
+                        }))
+                      : [{ value: "", label: t("default_speaker") }]
+                  }
+                  onChange={(val) => setSelectedSpeakerId(val)}
+                />
 
-                <div className="relative">
-                  <label className="block text-[13px] font-medium text-slate-400 mb-1.5">
-                    {t("camera_label")}
-                  </label>
-                  <select
-                    value={selectedCameraId}
-                    onChange={(e) => handleCameraChange(e.target.value)}
-                    className="w-full appearance-none truncate text-sm text-white bg-white/5 border border-white/10 rounded-xl px-3.5 py-2.5 pr-10 focus:outline-none focus:border-brand-500/60 focus:ring-1 focus:ring-brand-500/30 transition-all cursor-pointer"
-                  >
-                    {videoDevices.map((device) => (
-                      <option
-                        key={device.deviceId}
-                        value={device.deviceId}
-                        className="bg-[#1c1c1e] text-white"
-                      >
-                        {device.label || t("default_camera")}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="absolute right-3.5 top-[38px] pointer-events-none text-slate-500">
-                    <ChevronDown size={15} />
-                  </div>
-                </div>
+                <LobbyDeviceSelect
+                  label={t("camera_label")}
+                  value={selectedCameraId}
+                  placeholder={t("default_camera")}
+                  options={
+                    videoDevices.length > 0
+                      ? videoDevices.map((d) => ({
+                          value: d.deviceId,
+                          label: d.label || t("default_camera"),
+                        }))
+                      : [{ value: "", label: t("default_camera") }]
+                  }
+                  onChange={(val) => handleCameraChange(val)}
+                />
 
                 {/* TÙY CHỌN MÃ HÓA ĐẦU CUỐI (CHỈ HIỂN THỊ KHI BẮT ĐẦU CUỘC HỌP) */}
                 {canStart && (
@@ -430,8 +492,27 @@ export default function MeetingLobby({
                         type="checkbox"
                         checked={isE2EE}
                         onChange={(e) => setIsE2EE(e.target.checked)}
-                        className="h-4 w-4 rounded border-white/20 bg-white/5 text-emerald-500 focus:ring-emerald-500/30 accent-emerald-500 cursor-pointer"
+                        className="sr-only"
                       />
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 16,
+                          height: 16,
+                          borderRadius: 4,
+                          borderWidth: 1.5,
+                          borderStyle: "solid",
+                          borderColor: isE2EE ? "#10b981" : "#3f3f4a",
+                          backgroundColor: isE2EE ? "#10b981" : "#1f1f26",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          flexShrink: 0,
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        {isE2EE && <Check size={11} strokeWidth={3} color="#ffffff" />}
+                      </span>
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
                         <ShieldCheck size={15} className="text-emerald-400" />
                         <span>

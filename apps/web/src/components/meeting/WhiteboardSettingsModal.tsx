@@ -136,8 +136,28 @@ export default function WhiteboardSettingsModal({
                   type="checkbox"
                   checked={true}
                   disabled={true}
-                  className="w-4 h-4 rounded bg-blue-600 border-transparent text-blue-600 cursor-not-allowed opacity-80"
+                  className="sr-only"
                 />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: 4,
+                    borderWidth: 1.5,
+                    borderStyle: "solid",
+                    borderColor: "#2563eb",
+                    backgroundColor: "#2563eb",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    opacity: 0.8,
+                    cursor: "not-allowed",
+                  }}
+                >
+                  <Check size={11} strokeWidth={3} color="#ffffff" />
+                </span>
               </div>
             </div>
           </div>
@@ -169,8 +189,27 @@ export default function WhiteboardSettingsModal({
                   type="checkbox"
                   checked={isMemberAllowed}
                   onChange={(e) => setIsMemberAllowed(e.target.checked)}
-                  className="w-4 h-4 rounded bg-[#111113] border-[#3a3a42] text-blue-600 focus:ring-0 focus:ring-offset-0 cursor-pointer accent-blue-600"
+                  className="sr-only"
                 />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: 4,
+                    borderWidth: 1.5,
+                    borderStyle: "solid",
+                    borderColor: isMemberAllowed ? "#2563eb" : "#3f3f4a",
+                    backgroundColor: isMemberAllowed ? "#2563eb" : "#1f1f26",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    transition: "all 0.15s ease",
+                  }}
+                >
+                  {isMemberAllowed && <Check size={11} strokeWidth={3} color="#ffffff" />}
+                </span>
               </label>
             </div>
 
@@ -257,8 +296,27 @@ export default function WhiteboardSettingsModal({
                   type="checkbox"
                   checked={isGuestAllowed}
                   onChange={(e) => setIsGuestAllowed(e.target.checked)}
-                  className="w-4 h-4 rounded bg-[#111113] border-[#3a3a42] text-blue-600 focus:ring-0 focus:ring-offset-0 cursor-pointer accent-blue-600"
+                  className="sr-only"
                 />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 16,
+                    height: 16,
+                    borderRadius: 4,
+                    borderWidth: 1.5,
+                    borderStyle: "solid",
+                    borderColor: isGuestAllowed ? "#2563eb" : "#3f3f4a",
+                    backgroundColor: isGuestAllowed ? "#2563eb" : "#1f1f26",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                    transition: "all 0.15s ease",
+                  }}
+                >
+                  {isGuestAllowed && <Check size={11} strokeWidth={3} color="#ffffff" />}
+                </span>
               </label>
             </div>
 

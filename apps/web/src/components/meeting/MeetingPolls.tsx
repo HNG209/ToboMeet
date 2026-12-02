@@ -308,19 +308,6 @@ export default function MeetingPolls({
                       >
                         {isActive ? t("active") : t("closed")}
                       </span>
-
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium bg-[#1f1f23] text-slate-400 border border-[#2e2e35]">
-                        {poll.allowMultiple
-                          ? t("multiple_choice")
-                          : t("single_choice")}
-                      </span>
-
-                      {hasUserVoted && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                          <Check size={10} />
-                          <span>{t("voted_badge")}</span>
-                        </span>
-                      )}
                     </div>
 
                     <h3 className="text-sm font-bold text-slate-100 leading-snug break-words pt-1">
@@ -349,48 +336,37 @@ export default function MeetingPolls({
                     </div>
                   </div>
 
-                  {/* Actions: View Details + Host actions */}
-                  <div className="flex items-center gap-1 shrink-0">
-                    {/* Nút Xem chi tiết */}
-                    <button
-                      onClick={() => setSelectedDetailPollId(poll._id)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-blue-400 hover:bg-blue-500/10 transition-colors cursor-pointer"
-                      title={t("view_details")}
-                    >
-                      <Eye size={15} />
-                    </button>
-
-                    {canManagePoll && (
-                      <>
-                        {isActive && (
-                          <button
-                            onClick={() => handleClosePoll(poll._id)}
-                            disabled={closingPollId === poll._id}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition-colors cursor-pointer disabled:opacity-50"
-                            title={t("close_poll")}
-                          >
-                            {closingPollId === poll._id ? (
-                              <Loader2 size={14} className="animate-spin" />
-                            ) : (
-                              <Lock size={14} />
-                            )}
-                          </button>
-                        )}
+                  {/* Host actions */}
+                  {canManagePoll && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {isActive && (
                         <button
-                          onClick={() => handleRequestDelete(poll)}
-                          disabled={deletingPollId === poll._id}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-50"
-                          title={t("delete_poll")}
+                          onClick={() => handleClosePoll(poll._id)}
+                          disabled={closingPollId === poll._id}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                          title={t("close_poll")}
                         >
-                          {deletingPollId === poll._id ? (
+                          {closingPollId === poll._id ? (
                             <Loader2 size={14} className="animate-spin" />
                           ) : (
-                            <Trash2 size={14} />
+                            <Lock size={14} />
                           )}
                         </button>
-                      </>
-                    )}
-                  </div>
+                      )}
+                      <button
+                        onClick={() => handleRequestDelete(poll)}
+                        disabled={deletingPollId === poll._id}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                        title={t("delete_poll")}
+                      >
+                        {deletingPollId === poll._id ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={14} />
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Options List with Live Progress Bars */}

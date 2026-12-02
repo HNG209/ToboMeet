@@ -1272,8 +1272,28 @@ export default function CreateBreakoutModal({
                             type="checkbox"
                             checked={isAutoCloseEnabled}
                             onChange={(e) => setIsAutoCloseEnabled(e.target.checked)}
-                            className="mt-0.5 w-4 h-4 rounded border-[#3a3a44] text-blue-500 focus:ring-blue-500 focus:ring-offset-0 bg-[#2a2a32] cursor-pointer"
+                            className="sr-only"
                           />
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              width: 16,
+                              height: 16,
+                              marginTop: 2,
+                              borderRadius: 4,
+                              borderWidth: 1.5,
+                              borderStyle: "solid",
+                              borderColor: isAutoCloseEnabled ? "#2563eb" : "#3f3f4a",
+                              backgroundColor: isAutoCloseEnabled ? "#2563eb" : "#1f1f26",
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              flexShrink: 0,
+                              transition: "all 0.15s ease",
+                            }}
+                          >
+                            {isAutoCloseEnabled && <Check size={11} strokeWidth={3} color="#ffffff" />}
+                          </span>
                           <div className="text-xs text-slate-200">
                             <span>{t("auto_close_checkbox")}</span>
                             <div className="flex items-center gap-1.5 mt-2">

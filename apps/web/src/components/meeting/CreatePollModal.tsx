@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { X, Plus, Trash2, Loader2, BarChart2 } from "lucide-react";
+import { X, Plus, Trash2, Loader2, BarChart2, Check } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { useCreatePollMutation } from "@/lib/redux/api/pollsApi";
@@ -210,8 +210,27 @@ export default function CreatePollModal({
                 type="checkbox"
                 checked={allowMultiple}
                 onChange={(e) => setAllowMultiple(e.target.checked)}
-                className="w-4 h-4 rounded text-blue-500 border-[#3a3a44] bg-[#2a2a32] focus:ring-blue-500 focus:ring-offset-0 cursor-pointer"
+                className="sr-only"
               />
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 16,
+                  height: 16,
+                  borderRadius: 4,
+                  borderWidth: 1.5,
+                  borderStyle: "solid",
+                  borderColor: allowMultiple ? "#2563eb" : "#3f3f4a",
+                  backgroundColor: allowMultiple ? "#2563eb" : "#1f1f26",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  transition: "all 0.15s ease",
+                }}
+              >
+                {allowMultiple && <Check size={11} strokeWidth={3} color="#ffffff" />}
+              </span>
             </label>
           </div>
 

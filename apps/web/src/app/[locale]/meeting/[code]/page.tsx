@@ -24,6 +24,8 @@ import {
 import { useBreakoutSync } from "@/hooks/useBreakoutSync";
 import { useSocket } from "@/hooks/useSocket";
 import { MeetingWhiteboardProvider } from "@/components/meeting/contexts/MeetingWhiteboardContext";
+import DesktopWindowControls from "@/components/common/DesktopWindowControls";
+import { useIsElectron } from "@/hooks/useIsElectron";
 
 function MeetingPageContent() {
   const t = useTranslations("meeting.meeting_page");
@@ -385,9 +387,20 @@ function RoomContentGuard({ meetingData, meetingCode }: any) {
     };
   }, [room]);
 
+  const isElectron = useIsElectron();
+
   if (participantStatus === "waiting") {
     return (
       <div className="relative min-h-screen overflow-hidden bg-[#09090b] flex items-center justify-center p-4 lg:p-8 font-sans">
+        {/* Floating Desktop Window Controls (nền trong suốt ở góc phải trên cùng khi đang ở phòng chờ) */}
+        {isElectron && (
+          <div
+            style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+            className="fixed top-0 inset-x-0 h-10 z-50 flex items-center justify-end px-2 bg-transparent select-none"
+          >
+            <DesktopWindowControls variant="dark" />
+          </div>
+        )}
         {/* Ambient Glows */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-blue-950/25 via-[#09090b] to-[#09090b]" />
@@ -518,8 +531,17 @@ function RoomContentGuard({ meetingData, meetingCode }: any) {
 
 function UnauthenticatedView({ meetingCode }: { meetingCode: string }) {
   const t = useTranslations("meeting.meeting_page");
+  const isElectron = useIsElectron();
   return (
     <div className="min-h-screen bg-[#111] flex items-center justify-center p-4 lg:p-8 font-sans transition-colors duration-700">
+      {isElectron && (
+        <div
+          style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
+          className="fixed top-0 inset-x-0 h-10 z-50 flex items-center justify-end px-2 bg-transparent select-none"
+        >
+          <DesktopWindowControls variant="dark" />
+        </div>
+      )}
       <style>{`
         @keyframes smoothFadeIn {
           0% { opacity: 0; }

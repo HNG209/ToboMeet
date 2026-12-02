@@ -1818,7 +1818,7 @@
     },
     "poll": {
       "title": "Polls",
-      "create_new": "Create Poll",
+      "create_new": "Create New",
       "all": "All",
       "active": "Active",
       "closed": "Closed",
