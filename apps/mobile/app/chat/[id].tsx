@@ -4,12 +4,14 @@ import {
   Text,
   TouchableOpacity,
   FlatList,
-  Platform,
   ActivityIndicator,
   Alert,
 } from "react-native";
 import Animated, {
+  KeyboardState,
+  runOnJS,
   useAnimatedKeyboard,
+  useAnimatedReaction,
   useAnimatedStyle,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -52,23 +54,37 @@ export default function ConversationScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const conversationId = Array.isArray(id) ? id[0] : id;
 
-  // UI-thread animated keyboard: bám sát native WindowInsets từng frame (60/120fps), triệt tiêu độ trễ
+  const scrollToEndAfterKeyboard = useCallback(() => {
+    setTimeout(() => {
+      flatListRef.current?.scrollToEnd({ animated: true });
+    }, 60);
+  }, []);
+
+  // Theo dõi bàn phím qua Reanimated WindowInsetsAnimationCompat (tương thích Android 15/16 edge-to-edge).
+  // Bật cả isStatusBarTranslucentAndroid & isNavigationBarTranslucentAndroid để không cộng thêm margin
+  // vào action_bar_root, rồi trừ insets.bottom của root SafeAreaView để ô nhập nằm sát mép bàn phím (không đẩy quá cao).
   const keyboard = useAnimatedKeyboard({
     isStatusBarTranslucentAndroid: true,
+    isNavigationBarTranslucentAndroid: true,
   });
 
+  const bottomInset = insets.bottom;
   const animatedContainerStyle = useAnimatedStyle(() => {
     const h = keyboard.height.value;
-    const padding =
-      Platform.OS === "ios"
-        ? h > 0
-          ? Math.max(0, h - insets.bottom)
-          : 0
-        : h;
     return {
-      paddingBottom: padding,
+      paddingBottom: h > 0 ? Math.max(0, h - bottomInset) : 0,
     };
-  });
+  }, [bottomInset]);
+
+  useAnimatedReaction(
+    () => keyboard.state.value,
+    (state, prevState) => {
+      if (state === KeyboardState.OPEN && prevState !== KeyboardState.OPEN) {
+        runOnJS(scrollToEndAfterKeyboard)();
+      }
+    },
+    [scrollToEndAfterKeyboard]
+  );
 
   const { data: currentUser } = useGetMeQuery();
   const currentUserId = currentUser?.supabaseId;
@@ -468,8 +484,7 @@ export default function ConversationScreen() {
 
   return (
     <Animated.View
-      style={[{ flex: 1 }, animatedContainerStyle]}
-      className="bg-white"
+      style={[{ flex: 1, backgroundColor: "#FFFFFF" }, animatedContainerStyle]}
     >
       {/* Header */}
       <View className="flex-row items-center justify-between px-3.5 py-3 border-b border-slate-100 bg-white shadow-2xs">

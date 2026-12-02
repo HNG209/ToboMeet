@@ -22,7 +22,7 @@ import {
   Play,
   Pause,
   Square,
-  Grid2X2,
+  Blocks,
   Cloud,
   Laptop,
   Info,
@@ -868,7 +868,7 @@ export default function CustomToolbar({
               "text-blue-400",
             )}
           >
-            <Grid2X2
+            <Blocks
               size={21}
               className="text-blue-400 animate-pulse drop-shadow-md"
             />
@@ -1018,7 +1018,7 @@ export default function CustomToolbar({
                         className="w-full text-left px-3 py-2.5 text-sm text-slate-200 hover:bg-[#232328] flex items-center justify-between transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-2.5">
-                          <Grid2X2 size={16} className="text-blue-400" />
+                          <Blocks size={16} className="text-blue-400" />
                           <span>{t("create_breakout")}</span>
                         </div>
                       </div>

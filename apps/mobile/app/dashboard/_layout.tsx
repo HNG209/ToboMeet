@@ -1,8 +1,7 @@
 import React from "react";
 import { Tabs } from "expo-router";
-import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
-import { Bot } from "../../components/common/BotIcon";
-import { View, Text, TouchableOpacity } from "react-native";
+import { Feather } from "@expo/vector-icons";
+import { View } from "react-native";
 import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
 import { useNotificationCacheManager } from "../../hooks/useNotificationCacheManager";
 import { useTranslation } from "react-i18next";
@@ -77,63 +76,7 @@ function DashboardTabs() {
           }}
         />
 
-        {/* Tab 3: Agent (Nổi bật ở giữa, ép vào khung tròn và phóng to) */}
-        <Tabs.Screen
-          name="agent"
-          options={{
-            title: t("dashboard.tab_agent", "Agent"),
-            tabBarButton: (props: any) => {
-              const isFocused = props.accessibilityState?.selected;
-              return (
-                <TouchableOpacity
-                  {...props}
-                  activeOpacity={0.85}
-                  style={{
-                    top: -6,
-                    justifyContent: "center",
-                    alignItems: "center",
-                    flex: 1,
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 52,
-                      height: 52,
-                      borderRadius: 26,
-                      backgroundColor: "#0052FF",
-                      justifyContent: "center",
-                      alignItems: "center",
-                      shadowColor: "#0052FF",
-                      shadowOffset: { width: 0, height: 4 },
-                      shadowOpacity: 0.35,
-                      shadowRadius: 8,
-                      elevation: 6,
-                      borderWidth: 3.5,
-                      borderColor: "#ffffff",
-                    }}
-                  >
-                    <Bot
-                      size={24}
-                      color="#ffffff"
-                    />
-                  </View>
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: "bold",
-                      color: isFocused ? "#0052FF" : "#64748B",
-                      marginTop: 2,
-                    }}
-                  >
-                    {t("dashboard.tab_agent", "Agent")}
-                  </Text>
-                </TouchableOpacity>
-              );
-            },
-          }}
-        />
-
-        {/* Tab 4: Lịch */}
+        {/* Tab 3: Lịch */}
         <Tabs.Screen
           name="calendar"
           options={{
@@ -144,7 +87,7 @@ function DashboardTabs() {
           }}
         />
 
-        {/* Tab 5: Thông báo */}
+        {/* Tab 4: Thông báo */}
         <Tabs.Screen
           name="notifications"
           listeners={{
@@ -176,7 +119,7 @@ function DashboardTabs() {
         />
       </Tabs>
 
-      {/* Drawers: User info drawer & Settings bottom drawer */}
+      {/* Drawers: User info drawer */}
       <DrawerModals />
     </View>
   );

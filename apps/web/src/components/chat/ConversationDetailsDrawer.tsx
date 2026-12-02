@@ -85,8 +85,8 @@ export default function ConversationDetailsDrawer({
 
   return (
     <div className="w-72 lg:w-80 h-full border-l border-slate-200/80 bg-white flex flex-col shrink-0 animate-in slide-in-from-right duration-200">
-      {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-slate-100">
+      {/* Header — đồng bộ chiều cao h-16 và viền với MessageThread */}
+      <div className="h-16 px-4 bg-white border-b border-slate-200/80 flex items-center justify-between shrink-0">
         <h3 className="font-bold text-slate-800 text-sm">{t("details")}</h3>
         <button
           onClick={onClose}

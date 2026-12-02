@@ -7,12 +7,12 @@ import {
   ScrollView,
   Image,
   Dimensions,
-  SafeAreaView,
   StatusBar,
   Animated,
   Easing,
   BackHandler,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
 import * as WebBrowser from "expo-web-browser";
 import { useTranslation } from "react-i18next";
@@ -49,6 +49,7 @@ export default function MobileConversationDetailsModal({
   onDownloadAttachment,
 }: MobileConversationDetailsModalProps) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<"media" | "files">("media");
   const [mounted, setMounted] = useState(visible);
 
@@ -167,7 +168,13 @@ export default function MobileConversationDetailsModal({
             backgroundColor: "#ffffff",
           }}
         >
-          <SafeAreaView style={{ flex: 1, backgroundColor: "#ffffff" }}>
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: "#ffffff",
+              paddingTop: Math.max(insets.top, StatusBar.currentHeight || 0),
+            }}
+          >
             <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
 
             {/* 1. Header */}
@@ -189,7 +196,7 @@ export default function MobileConversationDetailsModal({
 
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={{ paddingBottom: 40 }}
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 24, 40) }}
           showsVerticalScrollIndicator={false}
         >
           {/* 2. Recipient Profile Section */}
@@ -234,7 +241,7 @@ export default function MobileConversationDetailsModal({
                   activeTab === "media" ? "text-blue-600" : "text-slate-500"
                 }`}
               >
-                {t("chat.photos_shared", "Hình ảnh & Video")}
+                {t("chat.photos_shared", "Ảnh & video")}
                 {mediaList.length > 0 && ` (${mediaList.length})`}
               </Text>
             </TouchableOpacity>
@@ -258,7 +265,7 @@ export default function MobileConversationDetailsModal({
                   activeTab === "files" ? "text-blue-600" : "text-slate-500"
                 }`}
               >
-                {t("chat.files_shared", "Tệp đã gửi")}
+                {t("chat.files_shared", "Tệp")}
                 {fileList.length > 0 && ` (${fileList.length})`}
               </Text>
             </TouchableOpacity>
@@ -399,7 +406,7 @@ export default function MobileConversationDetailsModal({
             )}
           </View>
         </ScrollView>
-          </SafeAreaView>
+          </View>
         </Animated.View>
       </View>
     </Modal>

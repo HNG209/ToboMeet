@@ -5,22 +5,25 @@ import {
   TextInput,
   TouchableOpacity,
   FlatList,
-  Platform,
   ActivityIndicator,
   Alert,
-  Keyboard,
-  KeyboardEvent,
-  LayoutAnimation,
 } from "react-native";
-import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
-import { Bot } from "../../components/common/BotIcon";
+import Animated, {
+  KeyboardState,
+  runOnJS,
+  useAnimatedKeyboard,
+  useAnimatedReaction,
+  useAnimatedStyle,
+} from "react-native-reanimated";
+import { useRouter } from "expo-router";
+import { Feather } from "@expo/vector-icons";
+import { Bot } from "../components/common/BotIcon";
 import { useTranslation } from "react-i18next";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useDispatch } from "react-redux";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { axiosInstance } from "../../lib/axios";
-import { calendarApi } from "../../lib/redux/api/calendarApi";
-import DashboardHeader from "../../components/dashboard/DashboardHeader";
+import { axiosInstance } from "../lib/axios";
+import { calendarApi } from "../lib/redux/api/calendarApi";
 
 interface ToolInvocation {
   toolName: string;
@@ -40,6 +43,7 @@ const STORAGE_KEY = "@tobo_agent_chat_history";
 
 export default function AgentScreen() {
   const { t, i18n } = useTranslation();
+  const router = useRouter();
   const dispatch = useDispatch();
   const insets = useSafeAreaInsets();
 
@@ -47,7 +51,6 @@ export default function AgentScreen() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [isHistoryLoaded, setIsHistoryLoaded] = useState(false);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   const flatListRef = useRef<FlatList<Message>>(null);
 
@@ -88,53 +91,42 @@ export default function AgentScreen() {
     }
   }, [messages, isHistoryLoaded]);
 
-  // Tự động cuộn xuống cuối khi có tin nhắn mới hoặc đang loading
+  // Tự động cuộn xuống cuối khi có tin nhắn mới hoặc bàn phím mở
   const scrollToBottom = useCallback((animated = true) => {
     setTimeout(() => {
       flatListRef.current?.scrollToEnd({ animated });
-    }, 100);
+    }, 80);
   }, []);
 
   useEffect(() => {
     scrollToBottom(true);
   }, [messages.length, loading, scrollToBottom]);
 
-  // Theo dõi bàn phím — áp dụng cơ chế từ MobileChatModal, đẩy input lên sát mép bàn phím
-  useEffect(() => {
-    const showEvent =
-      Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const hideEvent =
-      Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+  // Theo dõi bàn phím qua Reanimated WindowInsetsAnimationCompat (tương thích Android 15/16 edge-to-edge).
+  // Bật cả isStatusBarTranslucentAndroid & isNavigationBarTranslucentAndroid để giữ nguyên edge-to-edge
+  // (không chèn margin vào action_bar_root), rồi trừ insets.bottom của root SafeAreaView để ô nhập nằm sát mép bàn phím.
+  const keyboard = useAnimatedKeyboard({
+    isStatusBarTranslucentAndroid: true,
+    isNavigationBarTranslucentAndroid: true,
+  });
 
-    const onShow = (e: KeyboardEvent) => {
-      if (Platform.OS === "ios") {
-        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  const bottomInset = insets.bottom;
+  const animatedContainerStyle = useAnimatedStyle(() => {
+    const h = keyboard.height.value;
+    return {
+      paddingBottom: h > 0 ? Math.max(0, h - bottomInset) : 0,
+    };
+  }, [bottomInset]);
+
+  useAnimatedReaction(
+    () => keyboard.state.value,
+    (state, prevState) => {
+      if (state === KeyboardState.OPEN && prevState !== KeyboardState.OPEN) {
+        runOnJS(scrollToBottom)(true);
       }
-      setKeyboardHeight(e.endCoordinates?.height ?? 0);
-      scrollToBottom(true);
-    };
-    const onHide = () => {
-      if (Platform.OS === "ios") {
-        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-      }
-      setKeyboardHeight(0);
-    };
-
-    const subShow = Keyboard.addListener(showEvent, onShow);
-    const subHide = Keyboard.addListener(hideEvent, onHide);
-
-    return () => {
-      subShow.remove();
-      subHide.remove();
-    };
-  }, [scrollToBottom]);
-
-  // Khoảng hở đáy (đảm bảo đáy input sát mép bàn phím và có khoảng hở ra xíu 10px)
-  // Bàn phím che lên Tab bar (60px) và SafeAreaView bottom nếu có
-  const bottomPad =
-    keyboardHeight > 0
-      ? Math.max(10, keyboardHeight - 60 - (Platform.OS === "ios" ? insets.bottom : 0) + 10)
-      : 10;
+    },
+    [scrollToBottom],
+  );
 
   // Xóa lịch sử trò chuyện với hộp thoại xác nhận
   const handleClearHistory = () => {
@@ -155,7 +147,7 @@ export default function AgentScreen() {
           style: "destructive",
           onPress: () => {
             setMessages([]);
-            AsyncStorage.removeItem(STORAGE_KEY).catch(() => { });
+            AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
           },
         },
       ],
@@ -190,7 +182,6 @@ export default function AgentScreen() {
         content: m.content,
       }));
 
-      // Gọi API /ai-agent/chat với timeout 30s để AI suy luận & gọi tool
       const res = (await axiosInstance.post(
         "/ai-agent/chat",
         {
@@ -217,7 +208,6 @@ export default function AgentScreen() {
 
       setMessages((prev) => [...prev, assistantMsg]);
 
-      // Nếu tool đã tạo lịch thành công, tự động cập nhật cache Calendar để tab Lịch cập nhật ngay lập tức!
       if (
         res?.toolInvocations?.some(
           (inv) => inv.toolName === "createCalendarEvent" && inv.result?.success,
@@ -231,7 +221,10 @@ export default function AgentScreen() {
         role: "assistant",
         content:
           err?.message ||
-          t("ai_agent.error_connection", "Rất tiếc, đã có lỗi kết nối tới Tobo Agent. Vui lòng thử lại sau."),
+          t(
+            "ai_agent.error_connection",
+            "Rất tiếc, đã có lỗi kết nối tới Tobo Agent. Vui lòng thử lại sau.",
+          ),
         timestamp: new Date().toLocaleTimeString(locale, {
           hour: "2-digit",
           minute: "2-digit",
@@ -266,7 +259,6 @@ export default function AgentScreen() {
     },
   ];
 
-  // Helper render text hỗ trợ markdown cơ bản (**in đậm**, - danh sách)
   const renderFormattedText = (content: string, isUser: boolean) => {
     const lines = content.split("\n");
     return (
@@ -306,8 +298,9 @@ export default function AgentScreen() {
             return (
               <View key={lineIdx} className="flex-row items-start pl-1 my-0.5">
                 <View
-                  className={`w-1.5 h-1.5 rounded-full mt-2 mr-2 ${isUser ? "bg-white" : "bg-indigo-600"
-                    }`}
+                  className={`w-1.5 h-1.5 rounded-full mt-2 mr-2 ${
+                    isUser ? "bg-white" : "bg-indigo-600"
+                  }`}
                 />
                 <Text className="flex-1 leading-5 text-[14px]">
                   {renderedParts}
@@ -329,7 +322,6 @@ export default function AgentScreen() {
     );
   };
 
-  // Render thẻ kết quả Tool invocations (Kiểm tra lịch, Tạo lịch)
   const renderToolInvocations = (invocations?: ToolInvocation[]) => {
     if (!invocations || invocations.length === 0) return null;
 
@@ -349,9 +341,9 @@ export default function AgentScreen() {
                   {isFree
                     ? t("ai_agent.calendar_free", "Lịch đang trống")
                     : t("ai_agent.calendar_busy", {
-                      count,
-                      defaultValue: `Có ${count} sự kiện`,
-                    })}
+                        count,
+                        defaultValue: `Có ${count} sự kiện`,
+                      })}
                 </Text>
               </View>
             );
@@ -362,10 +354,11 @@ export default function AgentScreen() {
             return (
               <View
                 key={idx}
-                className={`flex-row items-center px-2.5 py-1.5 rounded-lg border ${isSuccess
+                className={`flex-row items-center px-2.5 py-1.5 rounded-lg border ${
+                  isSuccess
                     ? "bg-emerald-50 border-emerald-200"
                     : "bg-rose-50 border-rose-200"
-                  }`}
+                }`}
               >
                 <Feather
                   name={isSuccess ? "check-circle" : "alert-circle"}
@@ -373,14 +366,15 @@ export default function AgentScreen() {
                   color={isSuccess ? "#059669" : "#E11D48"}
                 />
                 <Text
-                  className={`text-[12px] font-semibold ml-1.5 flex-1 ${isSuccess ? "text-emerald-700" : "text-rose-700"
-                    }`}
+                  className={`text-[12px] font-semibold ml-1.5 flex-1 ${
+                    isSuccess ? "text-emerald-700" : "text-rose-700"
+                  }`}
                 >
                   {isSuccess
                     ? t("ai_agent.tool_created", {
-                      title: inv.result?.title || "",
-                      defaultValue: `Đã tạo: "${inv.result?.title || ""}"`,
-                    })
+                        title: inv.result?.title || "",
+                        defaultValue: `Đã tạo: "${inv.result?.title || ""}"`,
+                      })
                     : t("ai_agent.tool_create_failed", "Tạo lịch không thành công")}
                 </Text>
               </View>
@@ -413,14 +407,14 @@ export default function AgentScreen() {
     );
   };
 
-  // Render từng tin nhắn trong danh sách
   const renderMessageItem = ({ item }: { item: Message }) => {
     const isUser = item.role === "user";
 
     return (
       <View
-        className={`mb-3.5 px-4 flex-row ${isUser ? "justify-end" : "justify-start"
-          }`}
+        className={`mb-3.5 px-4 flex-row ${
+          isUser ? "justify-end" : "justify-start"
+        }`}
       >
         {!isUser && (
           <View className="w-8 h-8 rounded-full bg-indigo-600 items-center justify-center mr-2 mt-0.5 shadow-xs">
@@ -430,10 +424,11 @@ export default function AgentScreen() {
 
         <View className={`max-w-[82%] ${isUser ? "items-end" : "items-start"}`}>
           <View
-            className={`rounded-2xl px-4 py-3 shadow-xs ${isUser
+            className={`rounded-2xl px-4 py-3 shadow-xs ${
+              isUser
                 ? "bg-[#0052FF] rounded-tr-xs"
                 : "bg-white border border-slate-200/80 rounded-tl-xs"
-              }`}
+            }`}
           >
             {!isUser && renderToolInvocations(item.toolInvocations)}
             {renderFormattedText(item.content, isUser)}
@@ -447,7 +442,6 @@ export default function AgentScreen() {
     );
   };
 
-  // Màn hình trống: Lời chào + gợi ý câu hỏi nhanh
   const renderEmptyState = () => (
     <View className="px-5 py-6 items-center">
       <View className="w-16 h-16 rounded-3xl bg-indigo-600 items-center justify-center shadow-lg shadow-indigo-200 mb-3.5">
@@ -481,11 +475,7 @@ export default function AgentScreen() {
             >
               <View className="flex-row items-center flex-1 mr-2">
                 <View className="w-8 h-8 rounded-xl bg-indigo-50 items-center justify-center mr-3">
-                  <Feather
-                    name={q.icon as any}
-                    size={16}
-                    color="#4F46E5"
-                  />
+                  <Feather name={q.icon as any} size={16} color="#4F46E5" />
                 </View>
                 <Text className="text-[13px] font-medium text-slate-700 flex-1">
                   {q.label}
@@ -499,34 +489,47 @@ export default function AgentScreen() {
     </View>
   );
 
+  const canSend = input.trim().length > 0 && !loading;
+
   return (
-    <View className="flex-1 bg-[#F8FAFC]">
-      {/* ── Header đồng bộ (Teams style) ── */}
-      <DashboardHeader
-        title={t("dashboard.tab_agent", "Agent")}
-        rightAction={
-          messages.length > 0 ? (
-            <TouchableOpacity
-              onPress={handleClearHistory}
-              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              style={{
-                width: 32,
-                height: 32,
-                borderRadius: 16,
-                backgroundColor: "#F1F5F9",
-                justifyContent: "center",
-                alignItems: "center",
-              }}
-            >
-              <Feather name="rotate-ccw" size={15} color="#64748B" />
-            </TouchableOpacity>
-          ) : undefined
-        }
-      />
+    <Animated.View
+      style={[{ flex: 1, backgroundColor: "#F8FAFC" }, animatedContainerStyle]}
+    >
+      {/* ── Header riêng của Tobo Agent có nút Trở về ── */}
+      <View className="flex-row items-center justify-between px-3.5 py-3 border-b border-slate-100 bg-white">
+        <View className="flex-row items-center flex-1">
+          <TouchableOpacity
+            onPress={() => router.back()}
+            className="p-1.5 rounded-full mr-2"
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          >
+            <Feather name="arrow-left" size={22} color="#1E293B" />
+          </TouchableOpacity>
+
+          <View className="w-9 h-9 rounded-full bg-blue-50 border border-blue-100 items-center justify-center mr-2.5">
+            <Bot size={18} color="#0052FF" />
+          </View>
+
+          <Text className="text-base font-bold text-slate-900">Tobo Agent</Text>
+        </View>
+
+        {messages.length > 0 ? (
+          <TouchableOpacity
+            onPress={handleClearHistory}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            className="w-9 h-9 rounded-full bg-slate-100 items-center justify-center"
+          >
+            <Feather name="rotate-ccw" size={16} color="#64748B" />
+          </TouchableOpacity>
+        ) : (
+          <View style={{ width: 36 }} />
+        )}
+      </View>
 
       {/* ── Danh sách tin nhắn ── */}
       <FlatList
         ref={flatListRef}
+        style={{ flex: 1 }}
         data={messages}
         keyExtractor={(item) => item.id}
         renderItem={renderMessageItem}
@@ -536,7 +539,17 @@ export default function AgentScreen() {
         }}
         ListEmptyComponent={renderEmptyState}
         keyboardShouldPersistTaps="handled"
-        keyboardDismissMode="on-drag"
+        keyboardDismissMode="none"
+        onLayout={() => {
+          if (messages.length > 0) {
+            flatListRef.current?.scrollToEnd({ animated: false });
+          }
+        }}
+        onContentSizeChange={() => {
+          if (messages.length > 0) {
+            flatListRef.current?.scrollToEnd({ animated: false });
+          }
+        }}
         ListFooterComponent={
           loading ? (
             <View className="mb-3 px-4 flex-row justify-start items-center">
@@ -554,59 +567,45 @@ export default function AgentScreen() {
         }
       />
 
-      {/* ── Ô nhập tin nhắn ── */}
-      <View
-        style={{ paddingBottom: bottomPad }}
-        className="px-3 pt-2 bg-white border-t border-slate-100"
-      >
-        <View className="flex-row items-center bg-slate-50 rounded-2xl border border-slate-200 pl-3.5 pr-2 py-1.5 focus:border-indigo-500 min-h-[46px]">
-          <TextInput
-            value={input}
-            onChangeText={setInput}
-            placeholder={t(
-              "ai_agent.input_placeholder",
-              "Hỏi về lịch hoặc yêu cầu tạo lịch mới...",
-            )}
-            placeholderTextColor="#94A3B8"
-            multiline
-            maxLength={1000}
-            editable={!loading}
-            style={{
-              textAlignVertical: "center",
-              paddingTop: Platform.OS === "ios" ? 8 : 4,
-              paddingBottom: Platform.OS === "ios" ? 8 : 4,
-              minHeight: 36,
-            }}
-            className="flex-1 text-[14px] text-slate-800 max-h-24 mr-2"
-          />
-
-          <TouchableOpacity
-            onPress={() => handleSendMessage()}
-            disabled={!input.trim() || loading}
-            activeOpacity={0.7}
-            className={`w-9 h-9 rounded-xl items-center justify-center shrink-0 ${
-              input.trim() && !loading ? "bg-[#0052FF]" : "bg-slate-200"
-            }`}
-          >
-            {loading ? (
-              <ActivityIndicator size="small" color="#ffffff" />
-            ) : (
-              <Feather
-                name="send"
-                size={16}
-                color={input.trim() ? "#ffffff" : "#94A3B8"}
-              />
-            )}
-          </TouchableOpacity>
+      {/* ── Ô nhập tin nhắn (đồng bộ kích thước & style pill của MobileChatModal, không có icon đính kèm) ── */}
+      <View className="px-3 py-2.5 border-t border-slate-100 bg-white">
+        <View className="flex-row items-center">
+          <View className="flex-1 rounded-full flex-row items-center px-3.5 bg-slate-100 border border-slate-200/80">
+            <TextInput
+              value={input}
+              onChangeText={setInput}
+              placeholder={t(
+                "ai_agent.input_placeholder",
+                "Hỏi về lịch hoặc yêu cầu tạo lịch mới...",
+              )}
+              placeholderTextColor="#94A3B8"
+              multiline
+              maxLength={1000}
+              editable={!loading}
+              onFocus={() => scrollToBottom(true)}
+              style={{ maxHeight: 100 }}
+              className="flex-1 py-2.5 text-slate-800 text-[15px]"
+            />
+            <TouchableOpacity
+              onPress={() => handleSendMessage()}
+              disabled={!canSend}
+              activeOpacity={0.7}
+              className="pl-2 py-1"
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color="#0052FF" />
+              ) : (
+                <Feather
+                  name="send"
+                  size={18}
+                  color={canSend ? "#0052FF" : "#94A3B8"}
+                />
+              )}
+            </TouchableOpacity>
+          </View>
         </View>
-
-        <Text className="text-[10px] text-slate-400 text-center mt-1.5">
-          {t(
-            "ai_agent.disclaimer",
-            "Tobo AI có thể có nhầm lẫn. Vui lòng kiểm tra lại thông tin quan trọng.",
-          )}
-        </Text>
       </View>
-    </View>
+    </Animated.View>
   );
 }
+

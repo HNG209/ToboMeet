@@ -1,7 +1,9 @@
 import React from "react";
 import { View, Text, TouchableOpacity, Image, Platform } from "react-native";
+import { useRouter } from "expo-router";
 import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
 import { useDashboardDrawer } from "./DashboardDrawerContext";
+import { Bot } from "../common/BotIcon";
 
 interface DashboardHeaderProps {
   title: string;
@@ -12,6 +14,7 @@ export default function DashboardHeader({
   title,
   rightAction,
 }: DashboardHeaderProps) {
+  const router = useRouter();
   const { data: profile } = useGetMeQuery();
   const { openUserDrawer } = useDashboardDrawer();
 
@@ -29,7 +32,7 @@ export default function DashboardHeader({
         borderBottomColor: "#F1F5F9",
       }}
     >
-      {/* Left: Avatar (Bấm vào để mở Drawer từ trái qua phải) + Tên mục tương ứng (giống Teams) */}
+      {/* Left: Avatar (Bấm vào để mở Drawer từ trái qua phải) + Tên mục tương ứng */}
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <TouchableOpacity
           onPress={openUserDrawer}
@@ -69,7 +72,6 @@ export default function DashboardHeader({
           </View>
         </TouchableOpacity>
 
-        {/* Hiện tên mục tương ứng khi chuyển tab (tương tự teams: Nhóm / Trò chuyện / Agent / Lịch / Thông báo) */}
         <Text
           style={{
             fontSize: 19,
@@ -82,9 +84,28 @@ export default function DashboardHeader({
         </Text>
       </View>
 
-      {/* Right: Screen-specific actions */}
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+      {/* Right: Screen-specific actions + nút Tobo Agent cố định ngoài cùng bên phải */}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         {rightAction}
+
+        <TouchableOpacity
+          onPress={() => router.push("/agent")}
+          activeOpacity={0.75}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityLabel="Tobo Agent"
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            backgroundColor: "#EFF6FF",
+            borderWidth: 1,
+            borderColor: "#DBEAFE",
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+        >
+          <Bot size={19} color="#0052FF" />
+        </TouchableOpacity>
       </View>
     </View>
   );

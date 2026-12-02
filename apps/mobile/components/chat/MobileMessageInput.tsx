@@ -310,7 +310,7 @@ export default function MobileMessageInput({
   const canSend = (text.trim().length > 0 || attachments.some((a) => !a.isUploading)) && !anyUploading && !isSending;
 
   return (
-    <View className="bg-white border-t border-slate-100 pb-2">
+    <View className="bg-white border-t border-slate-100">
       {/* Reply Banner */}
       {replyTo && (
         <View className="flex-row items-center justify-between px-4 py-2 bg-blue-50/80 border-b border-blue-100">
@@ -373,28 +373,28 @@ export default function MobileMessageInput({
         </ScrollView>
       )}
 
-      {/* Input Row */}
-      <View className="flex-row items-end px-3 pt-2">
+      {/* Input Row — đồng bộ kích thước & style pill với MobileChatModal */}
+      <View className="flex-row items-center gap-2 px-3 py-2.5">
         {/* Attach Media */}
         <TouchableOpacity
           onPress={handlePickMedia}
-          className="p-2.5 rounded-full mr-1"
+          className="p-2.5 rounded-full bg-slate-100 border border-slate-200/80"
           activeOpacity={0.7}
         >
-          <Feather name="image" size={20} color="#64748B" />
+          <Feather name="image" size={18} color="#0052FF" />
         </TouchableOpacity>
 
         {/* Attach Document */}
         <TouchableOpacity
           onPress={handlePickDocument}
-          className="p-2.5 rounded-full mr-1.5"
+          className="p-2.5 rounded-full bg-slate-100 border border-slate-200/80"
           activeOpacity={0.7}
         >
-          <Feather name="paperclip" size={20} color="#64748B" />
+          <Feather name="paperclip" size={18} color="#0052FF" />
         </TouchableOpacity>
 
-        {/* Text Input */}
-        <View className="flex-1 bg-slate-100 rounded-2xl px-3.5 py-2 max-h-28 justify-center">
+        {/* Pill Text Input + inline Send button */}
+        <View className="flex-1 rounded-full flex-row items-center px-3.5 bg-slate-100 border border-slate-200/80">
           <TextInput
             multiline
             placeholder={t("chat.type_message", "Nhập tin nhắn...")}
@@ -402,29 +402,26 @@ export default function MobileMessageInput({
             value={text}
             onChangeText={handleTextChange}
             onFocus={onFocus}
-            className="text-sm text-slate-800 p-0"
+            style={{ maxHeight: 100 }}
+            className="flex-1 py-2.5 text-slate-800 text-[15px]"
           />
+          <TouchableOpacity
+            onPress={handleSend}
+            disabled={!canSend}
+            activeOpacity={0.7}
+            className="pl-2 py-1"
+          >
+            {isSending ? (
+              <ActivityIndicator size="small" color="#0052FF" />
+            ) : (
+              <Feather
+                name="send"
+                size={18}
+                color={canSend ? "#0052FF" : "#94A3B8"}
+              />
+            )}
+          </TouchableOpacity>
         </View>
-
-        {/* Send Button */}
-        <TouchableOpacity
-          onPress={handleSend}
-          disabled={!canSend}
-          activeOpacity={0.8}
-          className={`w-10 h-10 rounded-full items-center justify-center ml-2 ${
-            canSend ? "bg-blue-600" : "bg-slate-200"
-          }`}
-        >
-          {isSending ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Feather
-              name="send"
-              size={18}
-              color={canSend ? "#FFFFFF" : "#94A3B8"}
-            />
-          )}
-        </TouchableOpacity>
       </View>
     </View>
   );

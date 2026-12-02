@@ -11,6 +11,7 @@ import {
   Clock,
   ShieldCheck,
   UserCheck,
+  CheckCheck,
   X,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
@@ -97,14 +98,17 @@ export default function ParticipantList({
               </div>
             ) : (
               <div className="flex flex-col gap-1 w-full">
-                {/* NÚT DUYỆT TẤT CẢ */}
+                {/* NÚT DUYỆT TẤT CẢ (icon đơn giản, không glassmorphism) */}
                 <div className="flex w-full justify-between items-center px-1 pb-1">
                   <p className="text-xs text-slate-400">{t("everyone")}</p>
                   <button
+                    type="button"
                     onClick={() => handleApprove("all", t("everyone"))}
-                    className="text-xs text-amber-400 hover:text-amber-300 font-semibold px-2 py-1 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-md transition-colors"
+                    className="p-1.5 text-emerald-400 hover:text-emerald-300 hover:bg-[#232328] rounded-md transition-colors cursor-pointer"
+                    title={t("approve_all")}
+                    aria-label={t("approve_all")}
                   >
-                    {t("approve_all")}
+                    <CheckCheck size={16} />
                   </button>
                 </div>
 
@@ -146,19 +150,24 @@ export default function ParticipantList({
 
                       <div className="flex items-center gap-1 shrink-0">
                         <button
+                          type="button"
                           onClick={() => handleRemove(p.identity)}
-                          className="p-1 text-slate-400 hover:bg-red-500/15 hover:text-red-400 rounded-md transition-colors"
+                          className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-[#232328] rounded-md transition-colors cursor-pointer"
                           title={t("reject")}
+                          aria-label={t("reject")}
                         >
-                          <UserMinus size={14} />
+                          <UserMinus size={15} />
                         </button>
                         <button
+                          type="button"
                           onClick={() =>
                             handleApprove(p.identity, p.name || t("default_user_name"))
                           }
-                          className="px-2.5 py-1 bg-amber-500/15 text-amber-400 hover:bg-amber-500 hover:text-white border border-amber-500/30 text-xs font-semibold rounded-md transition-colors"
+                          className="p-1.5 text-emerald-400 hover:text-emerald-300 hover:bg-[#232328] rounded-md transition-colors cursor-pointer"
+                          title={t("approve")}
+                          aria-label={t("approve")}
                         >
-                          {t("approve")}
+                          <UserCheck size={15} />
                         </button>
                       </div>
                     </div>

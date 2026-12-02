@@ -5,7 +5,7 @@ import {
   Users,
   Clock,
   LogIn,
-  Grid2X2,
+  Blocks,
   Loader2,
   Lock,
   UserPlus,
@@ -171,7 +171,7 @@ export default function JoinBreakoutModal({
         {/* HEADER */}
         <div className="px-5 py-4 border-b border-[#232328] flex items-center justify-between bg-[#111113]">
           <div className="flex items-center gap-2.5">
-            <Grid2X2 size={20} className="text-blue-500 shrink-0" />
+            <Blocks size={20} className="text-blue-500 shrink-0" />
             <div>
               <h2 className="text-[15px] font-bold text-white tracking-wide">
                 {t("modal_title")}
@@ -469,7 +469,7 @@ export default function JoinBreakoutModal({
           ) : (
             <div className="text-center py-10 flex flex-col items-center justify-center gap-3">
               <div className="w-12 h-12 rounded-full bg-[#161619] flex items-center justify-center border border-[#232328]">
-                <Grid2X2 className="text-slate-500" size={22} />
+                <Blocks className="text-slate-500" size={22} />
               </div>
               <p className="text-slate-400 text-sm font-medium">
                 {t("no_rooms_created")}

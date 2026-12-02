@@ -5,11 +5,10 @@ import {
   Plus,
   Trash2,
   Loader2,
-  Grid2X2,
+  Blocks,
   Users,
   Wand2,
   Hand,
-  Clock,
   Sparkles,
   ArrowLeft,
   ArrowRight,
@@ -86,15 +85,15 @@ export default function CreateBreakoutModal({
   const [activeMenuUserId, setActiveMenuUserId] = useState<string | null>(null);
   const [activeSubMenu, setActiveSubMenu] = useState<"move" | "exchange" | null>(null);
 
-  // Settings / Options Popover state (Zoom-style options popup)
+  // Settings / Options Popover state
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isAutoCloseEnabled, setIsAutoCloseEnabled] = useState<boolean>(false);
   const [autoCloseMinutes, setAutoCloseMinutes] = useState<number>(15);
 
   const settingsRef = useRef<HTMLDivElement>(null);
 
-  // Multi-select Add Participants Modal State
-  const [addModalTargetRoomId, setAddModalTargetRoomId] = useState<string | null>(null);
+  // Inline Add Participants Panel State (nhúng trực tiếp trong từng phòng, không mở modal chồng)
+  const [inlineAddRoomId, setInlineAddRoomId] = useState<string | null>(null);
   const [selectedUserIdsToAdd, setSelectedUserIdsToAdd] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
@@ -126,11 +125,13 @@ export default function CreateBreakoutModal({
       setIsSettingsOpen(false);
       setIsAutoCloseEnabled(false);
       setAutoCloseMinutes(15);
-      setAddModalTargetRoomId(null);
+      setInlineAddRoomId(null);
+      setSelectedUserIdsToAdd([]);
+      setSearchQuery("");
     }
   }, [isOpen, t]);
 
-  // Close popup menus when clicking outside
+  // Close settings popover when clicking outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
@@ -159,7 +160,6 @@ export default function CreateBreakoutModal({
     }));
 
     if (currentMode === "auto") {
-      // Shuffle and partition evenly
       const shuffled = [...assignableParticipants].sort(() => 0.5 - Math.random());
       shuffled.forEach((p, index) => {
         const targetRoomIndex = index % countNum;
@@ -168,7 +168,6 @@ export default function CreateBreakoutModal({
     }
 
     setRooms(newRooms);
-    // Expand all rooms by default for quick overview
     setExpandedRoomIds(new Set(newRooms.map((r) => r.id)));
   };
 
@@ -189,6 +188,11 @@ export default function CreateBreakoutModal({
       const next = new Set(prev);
       if (next.has(roomId)) {
         next.delete(roomId);
+        if (inlineAddRoomId === roomId) {
+          setInlineAddRoomId(null);
+          setSelectedUserIdsToAdd([]);
+          setSearchQuery("");
+        }
       } else {
         next.add(roomId);
       }
@@ -200,6 +204,9 @@ export default function CreateBreakoutModal({
   const toggleAllRooms = () => {
     if (expandedRoomIds.size === rooms.length) {
       setExpandedRoomIds(new Set());
+      setInlineAddRoomId(null);
+      setSelectedUserIdsToAdd([]);
+      setSearchQuery("");
     } else {
       setExpandedRoomIds(new Set(rooms.map((r) => r.id)));
     }
@@ -217,6 +224,8 @@ export default function CreateBreakoutModal({
     });
 
     setRooms(updated);
+    setInlineAddRoomId(null);
+    setSelectedUserIdsToAdd([]);
   };
 
   // Add new room in Step 2
@@ -246,6 +255,11 @@ export default function CreateBreakoutModal({
     });
     if (editingRoomId === roomId) {
       setEditingRoomId(null);
+    }
+    if (inlineAddRoomId === roomId) {
+      setInlineAddRoomId(null);
+      setSelectedUserIdsToAdd([]);
+      setSearchQuery("");
     }
   };
 
@@ -334,30 +348,38 @@ export default function CreateBreakoutModal({
     setActiveSubMenu(null);
   };
 
-  // Open multi-select modal for adding users
-  const handleOpenAddModal = (roomId: string) => {
-    setAddModalTargetRoomId(roomId);
+  // Toggle inline participant picker inside the room card
+  const handleToggleInlineAdd = (roomId: string) => {
+    if (inlineAddRoomId === roomId) {
+      setInlineAddRoomId(null);
+      setSelectedUserIdsToAdd([]);
+      setSearchQuery("");
+      return;
+    }
+    setInlineAddRoomId(roomId);
     setSelectedUserIdsToAdd([]);
     setSearchQuery("");
+    setExpandedRoomIds((prev) => new Set([...prev, roomId]));
   };
 
-  // Confirm multi-select add users
-  const handleConfirmAddUsers = () => {
-    if (!addModalTargetRoomId || selectedUserIdsToAdd.length === 0) return;
+  // Confirm inline add users
+  const handleConfirmAddUsers = (roomId: string) => {
+    if (selectedUserIdsToAdd.length === 0) return;
 
     setRooms((prev) =>
       prev.map((r) =>
-        r.id === addModalTargetRoomId
+        r.id === roomId
           ? { ...r, assignedUserIds: [...r.assignedUserIds, ...selectedUserIdsToAdd] }
           : r,
       ),
     );
-    setExpandedRoomIds((prev) => new Set([...prev, addModalTargetRoomId]));
-    setAddModalTargetRoomId(null);
+    setExpandedRoomIds((prev) => new Set([...prev, roomId]));
+    setInlineAddRoomId(null);
     setSelectedUserIdsToAdd([]);
+    setSearchQuery("");
   };
 
-  // Toggle user selection in add modal
+  // Toggle user selection in inline add panel
   const handleToggleUserSelection = (userId: string) => {
     setSelectedUserIdsToAdd((prev) =>
       prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId],
@@ -413,83 +435,75 @@ export default function CreateBreakoutModal({
     };
   };
 
-  // Target room for the Add Modal
-  const targetRoomForAdd = rooms.find((r) => r.id === addModalTargetRoomId);
-
-  // Filter unassigned participants for the add modal
+  // Filter unassigned participants for the inline add panel
   const filteredUnassigned = unassignedParticipants.filter((p) =>
     (p.name || p.identity).toLowerCase().includes(searchQuery.toLowerCase().trim()),
   );
 
-  if (!isOpen) return null;
   if (typeof document === "undefined") return null;
 
   return createPortal(
-    <>
-      {/* Backdrop làm mờ toàn bộ phần dưới */}
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+      onClick={() => {
+        if (activeMenuUserId) {
+          setActiveMenuUserId(null);
+          setActiveSubMenu(null);
+        } else if (isSettingsOpen) {
+          setIsSettingsOpen(false);
+        } else {
+          onClose();
+        }
+      }}
+    >
+      {/* Main Modal Container (đồng bộ style & cỡ chữ với CreatePollModal) */}
       <div
-        className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-md animate-fade-in transition-opacity"
-        onClick={() => {
-          if (activeMenuUserId) {
-            setActiveMenuUserId(null);
-            setActiveSubMenu(null);
-          } else if (isSettingsOpen) {
-            setIsSettingsOpen(false);
-          } else {
-            onClose();
-          }
-        }}
-      />
-
-      {/* Main Modal Container (Clean, compact width suitable for Zoom-like style) */}
-      <div
-        className={`fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-[10000] w-[92vw] bg-[#161619] border border-[#232328] rounded-2xl shadow-2xl flex flex-col overflow-hidden transition-all duration-200 ease-out ${step === 1
-          ? "max-w-[480px] h-auto max-h-[82vh]"
-          : "max-w-[560px] h-[82vh] max-h-[660px]"
-          }`}
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full bg-[#161619] border border-[#232328] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-200 ${
+          step === 1 ? "max-w-lg" : "max-w-xl h-[85vh] max-h-[680px]"
+        }`}
       >
         {/* MODAL HEADER */}
-        <div className="px-5 py-3.5 border-b border-[#232328] flex items-center justify-between bg-[#111113] shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#232328] bg-[#161619] shrink-0">
           <div className="flex items-center gap-2.5">
-            <Grid2X2 size={20} className="text-blue-500 shrink-0" />
+            <Blocks size={20} className="text-blue-500 shrink-0" />
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-white">
+                <h2 className="text-base font-bold text-slate-100">
                   {step === 1 ? t("step_1_title") : t("step_2_title")}
                 </h2>
-                <span className="px-2 py-0.5 text-[10px] font-semibold bg-[#232328] text-slate-400 border border-[#232328] rounded-full">
+                <span className="px-2 py-0.5 text-[11px] font-medium bg-[#232328] text-slate-400 rounded-full">
                   {step === 1 ? "1 / 2" : "2 / 2"}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-400 mt-0.5">
                 {step === 1 ? t("step_1_subtitle") : t("step_2_subtitle")}
               </p>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-white hover:bg-[#232328] rounded-lg transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-[#232328] transition-colors cursor-pointer"
           >
-            <X size={17} />
+            <X size={18} />
           </button>
         </div>
 
         {/* MODAL BODY */}
-        <div className="flex-1 min-h-0 overflow-hidden bg-[#111113] flex flex-col relative">
-          {/* ================= STEP 1: SETUP & MODE SELECTION (NO DURATION) ================= */}
+        <div className="flex-1 min-h-0 overflow-hidden bg-[#161619] flex flex-col relative">
+          {/* ================= STEP 1: SETUP & MODE SELECTION ================= */}
           {step === 1 && (
-            <div
-              className="p-5 overflow-y-auto custom-scrollbar flex flex-col gap-4"
-            >
+            <div className="p-6 overflow-y-auto custom-scrollbar space-y-5">
               {/* Room Count Input Box */}
-              <div className="bg-[#161619] p-4 rounded-xl border border-[#232328]">
+              <div className="bg-[#1f1f23]/60 p-4 rounded-xl border border-[#2e2e35]/60">
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <label className="text-xs font-bold uppercase tracking-wider text-slate-300 block">
+                    <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
                       {t("room_count")}
                     </label>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
+                    <p className="text-xs text-slate-400 mt-0.5">
                       {t("total_participants_hint", {
                         count: assignableParticipants.length,
                       })}
@@ -500,7 +514,7 @@ export default function CreateBreakoutModal({
                     <button
                       type="button"
                       onClick={() => setRoomCount((c) => Math.max(1, c - 1))}
-                      className="w-6 h-6 pb-1 rounded-lg bg-[#232328] hover:bg-[#2e2e34] border border-[#232328] text-white flex items-center justify-center font-bold text-base transition-colors cursor-pointer"
+                      className="w-8 h-8 rounded-lg bg-[#232328] hover:bg-[#2e2e35] border border-[#2e2e35] text-slate-100 flex items-center justify-center font-semibold text-base transition-colors cursor-pointer"
                     >
                       -
                     </button>
@@ -510,12 +524,12 @@ export default function CreateBreakoutModal({
                       max={50}
                       value={roomCount}
                       onChange={(e) => setRoomCount(Math.max(1, Number(e.target.value)))}
-                      className="w-14 h-8 bg-[#111113] border border-[#232328] text-white text-center font-mono font-bold text-sm rounded-lg focus:border-blue-500 outline-none transition-colors"
+                      className="w-16 h-8 bg-[#1f1f23] border border-[#2e2e35] text-slate-100 text-center font-mono font-semibold text-sm rounded-lg focus:outline-none focus:border-blue-500/80 transition-colors"
                     />
                     <button
                       type="button"
                       onClick={() => setRoomCount((c) => c + 1)}
-                      className="w-6 h-6 pb-1 rounded-lg bg-[#232328] hover:bg-[#2e2e34] border border-[#232328] text-white flex items-center justify-center font-bold text-base transition-colors cursor-pointer"
+                      className="w-8 h-8 rounded-lg bg-[#232328] hover:bg-[#2e2e35] border border-[#2e2e35] text-slate-100 flex items-center justify-center font-semibold text-base transition-colors cursor-pointer"
                     >
                       +
                     </button>
@@ -523,9 +537,9 @@ export default function CreateBreakoutModal({
                 </div>
 
                 {mode === "auto" && assignableParticipants.length > 0 && (
-                  <div className="mt-3 pt-3 border-t border-[#232328] flex items-center justify-between text-[11px]">
+                  <div className="mt-3 pt-3 border-t border-[#232328] flex items-center justify-between text-xs">
                     <span className="text-slate-400">{t("expected_distribution")}</span>
-                    <span className="text-blue-400 font-semibold">
+                    <span className="text-blue-400 font-medium">
                       {t("auto_calc_hint", {
                         count: Math.ceil(assignableParticipants.length / Math.max(1, roomCount)),
                       })}
@@ -536,42 +550,46 @@ export default function CreateBreakoutModal({
 
               {/* Mode Selection Cards */}
               <div className="space-y-2.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
+                <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
                   {t("mode_title")}
                 </label>
 
                 {/* Option 1: Auto */}
                 <div
                   onClick={() => setMode("auto")}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${mode === "auto"
-                    ? "border-blue-500 bg-blue-500/10 shadow-md shadow-blue-500/5"
-                    : "border-[#232328] bg-[#161619] hover:border-[#333338] hover:bg-[#1a1a1e]"
-                    }`}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-colors flex items-start gap-3 ${
+                    mode === "auto"
+                      ? "border-blue-500/80 bg-blue-500/10"
+                      : "border-[#2e2e35]/60 bg-[#1f1f23]/60 hover:bg-[#1f1f23]"
+                  }`}
                 >
                   <div
-                    className={`p-2 rounded-lg shrink-0 mt-0.5 ${mode === "auto"
-                      ? "bg-blue-600 text-white shadow-sm shadow-blue-500/30"
-                      : "bg-[#232328] border border-[#232328] text-slate-400"
-                      }`}
+                    className={`p-2 rounded-lg shrink-0 mt-0.5 ${
+                      mode === "auto"
+                        ? "bg-blue-600 text-white"
+                        : "bg-[#232328] text-slate-400"
+                    }`}
                   >
                     <Wand2 size={17} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between">
                       <span
-                        className={`text-xs font-bold ${mode === "auto" ? "text-blue-400" : "text-slate-200"
-                          }`}
+                        className={`text-sm font-medium ${
+                          mode === "auto" ? "text-blue-400" : "text-slate-200"
+                        }`}
                       >
                         {t("mode_auto")}
                       </span>
                       <div
-                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${mode === "auto" ? "border-blue-500 bg-blue-500" : "border-slate-600"
-                          }`}
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                          mode === "auto" ? "border-blue-500 bg-blue-500" : "border-slate-600"
+                        }`}
                       >
                         {mode === "auto" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                    <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
                       {t("mode_auto_desc")}
                     </p>
                   </div>
@@ -580,35 +598,39 @@ export default function CreateBreakoutModal({
                 {/* Option 2: Manual */}
                 <div
                   onClick={() => setMode("manual")}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${mode === "manual"
-                    ? "border-blue-500 bg-blue-500/10 shadow-md shadow-blue-500/5"
-                    : "border-[#232328] bg-[#161619] hover:border-[#333338] hover:bg-[#1a1a1e]"
-                    }`}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-colors flex items-start gap-3 ${
+                    mode === "manual"
+                      ? "border-blue-500/80 bg-blue-500/10"
+                      : "border-[#2e2e35]/60 bg-[#1f1f23]/60 hover:bg-[#1f1f23]"
+                  }`}
                 >
                   <div
-                    className={`p-2 rounded-lg shrink-0 mt-0.5 ${mode === "manual"
-                      ? "bg-blue-600 text-white shadow-sm shadow-blue-500/30"
-                      : "bg-[#232328] border border-[#232328] text-slate-400"
-                      }`}
+                    className={`p-2 rounded-lg shrink-0 mt-0.5 ${
+                      mode === "manual"
+                        ? "bg-blue-600 text-white"
+                        : "bg-[#232328] text-slate-400"
+                    }`}
                   >
                     <Hand size={17} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between">
                       <span
-                        className={`text-xs font-bold ${mode === "manual" ? "text-blue-400" : "text-slate-200"
-                          }`}
+                        className={`text-sm font-medium ${
+                          mode === "manual" ? "text-blue-400" : "text-slate-200"
+                        }`}
                       >
                         {t("mode_manual")}
                       </span>
                       <div
-                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${mode === "manual" ? "border-blue-500 bg-blue-500" : "border-slate-600"
-                          }`}
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                          mode === "manual" ? "border-blue-500 bg-blue-500" : "border-slate-600"
+                        }`}
                       >
                         {mode === "manual" && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                    <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
                       {t("mode_manual_desc")}
                     </p>
                   </div>
@@ -617,37 +639,41 @@ export default function CreateBreakoutModal({
                 {/* Option 3: Free choose */}
                 <div
                   onClick={() => setMode("free_choose")}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${mode === "free_choose"
-                    ? "border-blue-500 bg-blue-500/10 shadow-md shadow-blue-500/5"
-                    : "border-[#232328] bg-[#161619] hover:border-[#333338] hover:bg-[#1a1a1e]"
-                    }`}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-colors flex items-start gap-3 ${
+                    mode === "free_choose"
+                      ? "border-blue-500/80 bg-blue-500/10"
+                      : "border-[#2e2e35]/60 bg-[#1f1f23]/60 hover:bg-[#1f1f23]"
+                  }`}
                 >
                   <div
-                    className={`p-2 rounded-lg shrink-0 mt-0.5 ${mode === "free_choose"
-                      ? "bg-blue-600 text-white shadow-sm shadow-blue-500/30"
-                      : "bg-[#232328] border border-[#232328] text-slate-400"
-                      }`}
+                    className={`p-2 rounded-lg shrink-0 mt-0.5 ${
+                      mode === "free_choose"
+                        ? "bg-blue-600 text-white"
+                        : "bg-[#232328] text-slate-400"
+                    }`}
                   >
                     <Sparkles size={17} />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between">
                       <span
-                        className={`text-xs font-bold ${mode === "free_choose" ? "text-blue-400" : "text-slate-200"
-                          }`}
+                        className={`text-sm font-medium ${
+                          mode === "free_choose" ? "text-blue-400" : "text-slate-200"
+                        }`}
                       >
                         {t("mode_free")}
                       </span>
                       <div
-                        className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${mode === "free_choose" ? "border-blue-500 bg-blue-500" : "border-slate-600"
-                          }`}
+                        className={`w-4 h-4 rounded-full border flex items-center justify-center ${
+                          mode === "free_choose" ? "border-blue-500 bg-blue-500" : "border-slate-600"
+                        }`}
                       >
                         {mode === "free_choose" && (
                           <div className="w-1.5 h-1.5 rounded-full bg-white" />
                         )}
                       </div>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                    <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
                       {t("mode_free_desc")}
                     </p>
                   </div>
@@ -656,18 +682,20 @@ export default function CreateBreakoutModal({
             </div>
           )}
 
-          {/* ================= STEP 2: ASSIGNMENT & ROOM MANAGEMENT (ZOOM-STYLE LIST) ================= */}
+          {/* ================= STEP 2: ASSIGNMENT & ROOM MANAGEMENT ================= */}
           {step === 2 && (
             <div className="flex-1 min-h-0 h-0 flex flex-col overflow-hidden">
               {/* Step 2 Top Sub-Bar */}
-              <div className="px-5 py-2.5 border-b border-[#232328] bg-[#161619] flex items-center justify-between gap-2 shrink-0">
+              <div className="px-6 py-3 border-b border-[#232328] bg-[#161619] flex items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
+                  {/* Giữ nguyên màu amber khi có người chưa phân công */}
                   {mode !== "free_choose" && (
                     <span
-                      className={`text-[11px] font-medium px-2 py-0.5 rounded truncate ${unassignedParticipants.length > 0
-                        ? "bg-amber-500/10 text-amber-400 border border-amber-500/30"
-                        : "bg-[#232328] text-slate-400 border border-[#232328]"
-                        }`}
+                      className={`text-xs font-medium px-2.5 py-1 rounded-lg truncate ${
+                        unassignedParticipants.length > 0
+                          ? "bg-amber-500/10 text-amber-400 border border-amber-500/30"
+                          : "bg-[#232328] text-slate-400 border border-[#232328]"
+                      }`}
                     >
                       {t("unassigned_count", {
                         count: unassignedParticipants.length,
@@ -676,22 +704,24 @@ export default function CreateBreakoutModal({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   {/* Shuffle again (Auto mode only) */}
                   {mode === "auto" && (
                     <button
+                      type="button"
                       onClick={handleShuffleAgain}
-                      className="px-2.5 py-1 bg-[#1a1a1e] hover:bg-[#232328] text-slate-300 hover:text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 border border-[#232328] transition-colors cursor-pointer"
+                      className="px-3 py-1.5 bg-[#1f1f23] hover:bg-[#232328] text-slate-300 hover:text-slate-100 rounded-xl text-xs font-medium flex items-center gap-1.5 border border-[#2e2e35] transition-colors cursor-pointer"
                       title={t("shuffle_again")}
                     >
-                      <RefreshCw size={12} /> {t("shuffle_again")}
+                      <RefreshCw size={13} /> {t("shuffle_again")}
                     </button>
                   )}
 
                   {/* Expand / Collapse all toggle */}
                   <button
+                    type="button"
                     onClick={toggleAllRooms}
-                    className="px-2 py-1 text-slate-400 hover:text-slate-200 hover:bg-[#232328] rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                    className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-[#232328] rounded-lg transition-colors cursor-pointer"
                     title={
                       expandedRoomIds.size === rooms.length
                         ? t("collapse_all")
@@ -699,26 +729,25 @@ export default function CreateBreakoutModal({
                     }
                   >
                     {expandedRoomIds.size === rooms.length ? (
-                      <ChevronDown size={14} />
+                      <ChevronDown size={15} />
                     ) : (
-                      <ChevronRight size={14} />
+                      <ChevronRight size={15} />
                     )}
                   </button>
 
-                  {/* Add Room button */}
+                  {/* Nút Thêm phòng đơn giản giống nút "Mở tất cả phòng" (không đổ bóng/tỏa sáng) */}
                   <button
+                    type="button"
                     onClick={handleAddRoom}
-                    className="px-2.5 py-1 bg-blue-600/10 hover:bg-blue-600/20 text-blue-400 hover:text-blue-300 border border-blue-500/30 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                    className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
                   >
-                    <Plus size={13} /> {t("add_room")}
+                    <Plus size={14} /> {t("add_room")}
                   </button>
                 </div>
               </div>
 
-              {/* Step 2 Rooms Vertical List Content (Zoom-Style Accordion) */}
-              <div
-                className="h-0 flex-1 min-h-0 overflow-y-auto bg-[#111113] p-4 flex flex-col gap-2.5 custom-scrollbar"
-              >
+              {/* Step 2 Rooms Vertical List */}
+              <div className="h-0 flex-1 min-h-0 overflow-y-auto bg-[#161619] p-6 flex flex-col gap-3 custom-scrollbar">
                 {mode === "free_choose" && (
                   <div className="p-3 bg-blue-500/10 border border-blue-500/30 rounded-xl text-blue-300 text-xs flex items-center gap-2">
                     <Sparkles size={16} className="shrink-0 text-blue-400" />
@@ -726,20 +755,23 @@ export default function CreateBreakoutModal({
                   </div>
                 )}
 
-                {/* Vertical Rooms List */}
                 {rooms.map((room) => {
                   const isExpanded = expandedRoomIds.has(room.id);
                   const isEditing = editingRoomId === room.id;
+                  const isAddingInline = inlineAddRoomId === room.id;
 
                   return (
                     <div
                       key={room.id}
-                      className="shrink-0 bg-[#161619] border border-[#232328] rounded-xl overflow-hidden shadow-sm transition-colors hover:border-[#333338]"
+                      className="shrink-0 bg-[#1f1f23]/60 border border-[#2e2e35]/80 rounded-xl overflow-hidden transition-colors"
                     >
                       {/* Room Item Header Row */}
                       <div
-                        className={`px-3.5 py-2.5 flex items-center justify-between gap-2 select-none cursor-pointer transition-colors ${isExpanded ? "bg-[#1a1a1e] border-b border-[#232328]" : "bg-[#161619] hover:bg-[#1a1a1e]"
-                          }`}
+                        className={`px-4 py-3 flex items-center justify-between gap-2 select-none cursor-pointer transition-colors ${
+                          isExpanded
+                            ? "bg-[#1f1f23] border-b border-[#2e2e35]/80"
+                            : "hover:bg-[#1f1f23]"
+                        }`}
                         onClick={() => toggleRoomExpand(room.id)}
                       >
                         {/* Left: Expand Chevron + Room Name & Count */}
@@ -755,7 +787,7 @@ export default function CreateBreakoutModal({
                               e.stopPropagation();
                               toggleRoomExpand(room.id);
                             }}
-                            className="p-1 -ml-1 text-slate-400 hover:text-white rounded transition-colors cursor-pointer"
+                            className="p-1 -ml-1 text-slate-400 hover:text-slate-100 rounded transition-colors cursor-pointer"
                           >
                             {isExpanded ? (
                               <ChevronDown size={16} className="text-slate-300" />
@@ -778,24 +810,24 @@ export default function CreateBreakoutModal({
                                   if (e.key === "Enter") handleSaveRoomName(room.id);
                                   if (e.key === "Escape") setEditingRoomId(null);
                                 }}
-                                className="w-full bg-[#111113] border border-blue-500 text-white text-xs font-bold rounded px-2 py-1 outline-none"
+                                className="w-full bg-[#161619] border border-blue-500/80 text-slate-100 text-sm font-medium rounded-lg px-2.5 py-1 outline-none"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleSaveRoomName(room.id)}
-                                className="p-1 text-emerald-400 hover:bg-emerald-500/10 rounded cursor-pointer"
+                                className="p-1.5 text-emerald-400 hover:bg-[#232328] rounded-lg cursor-pointer"
                               >
                                 <Check size={14} />
                               </button>
                             </div>
                           ) : (
                             <div className="flex items-center gap-2 min-w-0 truncate">
-                              <span className="font-bold text-xs text-white truncate">
+                              <span className="font-semibold text-sm text-slate-100 truncate">
                                 {room.name}
                               </span>
 
                               {mode !== "free_choose" && (
-                                <span className="text-[11px] font-medium text-slate-400">
+                                <span className="text-xs font-medium text-slate-400">
                                   ({room.assignedUserIds.length})
                                 </span>
                               )}
@@ -808,12 +840,16 @@ export default function CreateBreakoutModal({
                           className="flex items-center gap-1 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {/* "+ Chỉ định" / Add participants button */}
+                          {/* "+ Chỉ định" / Add participants inline toggle */}
                           {mode !== "free_choose" && (
                             <button
                               type="button"
-                              onClick={() => handleOpenAddModal(room.id)}
-                              className="px-2 py-1 text-xs font-medium text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 rounded-md transition-colors flex items-center gap-1 cursor-pointer"
+                              onClick={() => handleToggleInlineAdd(room.id)}
+                              className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors flex items-center gap-1 cursor-pointer ${
+                                isAddingInline
+                                  ? "bg-blue-600 text-white"
+                                  : "text-blue-400 hover:text-blue-300 hover:bg-[#232328]"
+                              }`}
                               title={t("add_participants")}
                             >
                               <UserPlus size={13} />
@@ -825,10 +861,10 @@ export default function CreateBreakoutModal({
                           <button
                             type="button"
                             onClick={() => handleStartRenameRoom(room.id, room.name)}
-                            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-[#232328] rounded-md transition-colors cursor-pointer"
+                            className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-[#232328] rounded-lg transition-colors cursor-pointer"
                             title={t("rename_room")}
                           >
-                            <Edit2 size={13} />
+                            <Edit2 size={14} />
                           </button>
 
                           {/* Delete Room button */}
@@ -836,33 +872,143 @@ export default function CreateBreakoutModal({
                             type="button"
                             onClick={() => handleDeleteRoom(room.id)}
                             disabled={rooms.length <= 1}
-                            className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-30 disabled:hover:text-slate-400 disabled:hover:bg-transparent rounded-md transition-colors cursor-pointer"
+                            className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-30 disabled:hover:text-slate-400 disabled:hover:bg-transparent rounded-lg transition-colors cursor-pointer"
                             title={t("delete_room_tooltip")}
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </div>
 
                       {/* Room Sub-Rows */}
                       {isExpanded && (
-                        <div className="divide-y divide-[#232328] bg-[#131315]">
+                        <div className="divide-y divide-[#232328] bg-[#161619]">
+                          {/* ===== KHỐI THÊM NGƯỜI ĐƯỢC NHÚNG TRỰC TIẾP TRONG PHÒNG ===== */}
+                          {isAddingInline && mode !== "free_choose" && (
+                            <div className="p-3.5 bg-[#1a1a1f] space-y-2.5">
+                              {/* Search & Select All */}
+                              <div className="flex items-center gap-2">
+                                <div className="relative flex-1">
+                                  <Search
+                                    size={14}
+                                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                                  />
+                                  <input
+                                    type="text"
+                                    placeholder={t("search_participant")}
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    className="w-full h-8 pl-8 pr-3 bg-[#161619] border border-[#2e2e35] text-slate-100 placeholder:text-slate-500 text-xs rounded-lg focus:outline-none focus:border-blue-500/80"
+                                    autoFocus
+                                  />
+                                </div>
+
+                                {filteredUnassigned.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (selectedUserIdsToAdd.length === filteredUnassigned.length) {
+                                        setSelectedUserIdsToAdd([]);
+                                      } else {
+                                        setSelectedUserIdsToAdd(
+                                          filteredUnassigned.map((p) => p.identity),
+                                        );
+                                      }
+                                    }}
+                                    className="px-2.5 py-1.5 bg-[#232328] hover:bg-[#2e2e35] text-slate-200 text-xs font-medium rounded-lg shrink-0 transition-colors cursor-pointer"
+                                  >
+                                    {selectedUserIdsToAdd.length === filteredUnassigned.length
+                                      ? t("deselect_all")
+                                      : t("select_all")}
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Unassigned Participants Checklist */}
+                              <div className="max-h-44 overflow-y-auto custom-scrollbar flex flex-col gap-1.5">
+                                {filteredUnassigned.length === 0 ? (
+                                  <div className="text-center py-4 text-slate-500 text-xs italic">
+                                    {t("no_unassigned_found")}
+                                  </div>
+                                ) : (
+                                  filteredUnassigned.map((p) => {
+                                    const isSelected = selectedUserIdsToAdd.includes(p.identity);
+                                    return (
+                                      <div
+                                        key={p.identity}
+                                        onClick={() => handleToggleUserSelection(p.identity)}
+                                        className={`px-3 py-2 rounded-lg border cursor-pointer flex items-center justify-between gap-2.5 transition-colors ${
+                                          isSelected
+                                            ? "bg-blue-600/15 border-blue-500/50 text-slate-100"
+                                            : "bg-[#161619] border-[#232328] hover:bg-[#1f1f23] text-slate-300"
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                          <div className="w-6 h-6 rounded-full bg-blue-600 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
+                                            {(p.name || p.identity).charAt(0).toUpperCase()}
+                                          </div>
+                                          <span className="text-xs font-medium truncate">
+                                            {p.name || p.identity}
+                                          </span>
+                                        </div>
+
+                                        <div className="shrink-0 text-blue-400">
+                                          {isSelected ? (
+                                            <CheckSquare size={16} />
+                                          ) : (
+                                            <Square size={16} className="text-slate-500" />
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })
+                                )}
+                              </div>
+
+                              {/* Inline Action Row */}
+                              <div className="flex items-center justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setInlineAddRoomId(null);
+                                    setSelectedUserIdsToAdd([]);
+                                    setSearchQuery("");
+                                  }}
+                                  className="px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-[#232328] hover:text-slate-100 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  {t("cancel")}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmAddUsers(room.id)}
+                                  disabled={selectedUserIdsToAdd.length === 0}
+                                  className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <Plus size={13} />
+                                  {t("add_selected", { count: selectedUserIdsToAdd.length })}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
                           {mode === "free_choose" ? (
                             <div className="py-3 px-4 text-center text-slate-500 text-xs italic flex items-center justify-center gap-2">
                               <Users size={14} className="text-slate-500" />
                               <span>{t("mode_free_desc")}</span>
                             </div>
                           ) : room.assignedUserIds.length === 0 ? (
-                            <div className="py-2.5 px-4 pl-9 flex items-center justify-between text-xs text-slate-500 italic">
-                              <span>{t("no_participants")}</span>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenAddModal(room.id)}
-                                className="not-italic text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline flex items-center gap-1 cursor-pointer"
-                              >
-                                <Plus size={12} /> {t("add_participants")}
-                              </button>
-                            </div>
+                            !isAddingInline && (
+                              <div className="py-3 px-4 pl-9 flex items-center justify-between text-xs text-slate-500 italic">
+                                <span>{t("no_participants")}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleInlineAdd(room.id)}
+                                  className="not-italic text-xs font-medium text-blue-400 hover:text-blue-300 flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Plus size={13} /> {t("add_participants")}
+                                </button>
+                              </div>
+                            )
                           ) : (
                             room.assignedUserIds.map((userId) => {
                               const pInfo = getParticipantInfo(userId);
@@ -872,14 +1018,15 @@ export default function CreateBreakoutModal({
                                 <div key={userId} className="flex flex-col">
                                   {/* Participant Main Row */}
                                   <div
-                                    className={`relative flex items-center justify-between pl-8 pr-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-[#1a1a1e] group ${isMenuOpen ? "bg-[#1a1a1e]" : ""
-                                      }`}
+                                    className={`relative flex items-center justify-between pl-9 pr-4 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:bg-[#1f1f23] group ${
+                                      isMenuOpen ? "bg-[#1f1f23]" : ""
+                                    }`}
                                   >
                                     <div className="flex items-center gap-2.5 min-w-0">
-                                      <div className="w-5 h-5 rounded-full bg-blue-600 text-white font-bold text-[10px] flex items-center justify-center shrink-0 shadow-sm">
+                                      <div className="w-6 h-6 rounded-full bg-blue-600 text-white font-semibold text-[11px] flex items-center justify-center shrink-0">
                                         {pInfo.initial}
                                       </div>
-                                      <span className="truncate text-xs text-slate-200">
+                                      <span className="truncate text-xs font-medium text-slate-200">
                                         {pInfo.name}
                                       </span>
                                     </div>
@@ -897,13 +1044,14 @@ export default function CreateBreakoutModal({
                                           setActiveSubMenu(null);
                                         }
                                       }}
-                                      className={`p-1 rounded text-slate-400 hover:text-white hover:bg-[#232328] transition-colors cursor-pointer ${isMenuOpen
-                                        ? "text-white bg-[#232328]"
-                                        : "opacity-60 group-hover:opacity-100"
-                                        }`}
+                                      className={`p-1 rounded-md text-slate-400 hover:text-slate-100 hover:bg-[#232328] transition-colors cursor-pointer ${
+                                        isMenuOpen
+                                          ? "text-slate-100 bg-[#232328]"
+                                          : "opacity-60 group-hover:opacity-100"
+                                      }`}
                                       title={t("options_button")}
                                     >
-                                      <MoreVertical size={13} />
+                                      <MoreVertical size={14} />
                                     </button>
                                   </div>
 
@@ -911,7 +1059,7 @@ export default function CreateBreakoutModal({
                                   {isMenuOpen && (
                                     <div
                                       onClick={(e) => e.stopPropagation()}
-                                      className="mx-3.5 my-2 p-2 bg-[#111113] border border-[#232328] rounded-xl flex flex-col gap-1.5 shadow-inner animate-in fade-in slide-in-from-top-1 duration-150"
+                                      className="mx-4 my-2 p-2 bg-[#1a1a1f] border border-[#232328] rounded-xl flex flex-col gap-1 animate-in fade-in slide-in-from-top-1 duration-150"
                                     >
                                       {/* Option 1: Remove from room */}
                                       <button
@@ -920,7 +1068,7 @@ export default function CreateBreakoutModal({
                                           handleRemoveParticipant(room.id, userId);
                                           setActiveMenuUserId(null);
                                         }}
-                                        className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold text-red-400 hover:bg-red-500/10 flex items-center gap-2 transition-colors cursor-pointer"
+                                        className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-red-400 hover:bg-red-500/10 flex items-center gap-2 transition-colors cursor-pointer"
                                       >
                                         <UserMinus size={13} />
                                         {t("remove_from_room")}
@@ -935,10 +1083,11 @@ export default function CreateBreakoutModal({
                                               prev === "move" ? null : "move",
                                             )
                                           }
-                                          className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${activeSubMenu === "move"
-                                            ? "bg-[#1a1a1e] text-blue-400"
-                                            : "text-slate-300 hover:bg-[#1a1a1e]"
-                                            }`}
+                                          className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                            activeSubMenu === "move"
+                                              ? "bg-[#232328] text-blue-400"
+                                              : "text-slate-300 hover:bg-[#232328]"
+                                          }`}
                                         >
                                           <div className="flex items-center gap-2">
                                             <ArrowRightCircle size={13} />
@@ -946,15 +1095,14 @@ export default function CreateBreakoutModal({
                                           </div>
                                           <ChevronDown
                                             size={12}
-                                            className={`transition-transform opacity-60 ${activeSubMenu === "move" ? "rotate-180" : ""
-                                              }`}
+                                            className={`transition-transform opacity-60 ${
+                                              activeSubMenu === "move" ? "rotate-180" : ""
+                                            }`}
                                           />
                                         </button>
 
                                         {activeSubMenu === "move" && (
-                                          <div
-                                            className="mt-1 ml-2 pl-2 border-l border-[#232328] flex flex-col gap-1 max-h-48 overflow-y-auto custom-scrollbar py-1"
-                                          >
+                                          <div className="mt-1 ml-2 pl-2 border-l border-[#232328] flex flex-col gap-1 max-h-48 overflow-y-auto custom-scrollbar py-1">
                                             {rooms
                                               .filter((r) => r.id !== room.id)
                                               .map((otherRoom) => (
@@ -969,10 +1117,10 @@ export default function CreateBreakoutModal({
                                                     );
                                                     setActiveMenuUserId(null);
                                                   }}
-                                                  className="w-full px-2 py-1 text-left text-xs font-medium text-slate-300 hover:text-white hover:bg-blue-600/20 rounded truncate transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                                                  className="w-full px-2 py-1 text-left text-xs font-medium text-slate-300 hover:text-slate-100 hover:bg-[#232328] rounded truncate transition-colors flex items-center justify-between gap-2 cursor-pointer"
                                                 >
                                                   <span className="truncate">{otherRoom.name}</span>
-                                                  <span className="text-[10px] text-slate-500 shrink-0">
+                                                  <span className="text-[11px] text-slate-500 shrink-0">
                                                     ({otherRoom.assignedUserIds.length})
                                                   </span>
                                                 </button>
@@ -990,10 +1138,11 @@ export default function CreateBreakoutModal({
                                               prev === "exchange" ? null : "exchange",
                                             )
                                           }
-                                          className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors cursor-pointer ${activeSubMenu === "exchange"
-                                            ? "bg-[#1a1a1e] text-amber-400"
-                                            : "text-slate-300 hover:bg-[#1a1a1e]"
-                                            }`}
+                                          className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                            activeSubMenu === "exchange"
+                                              ? "bg-[#232328] text-amber-400"
+                                              : "text-slate-300 hover:bg-[#232328]"
+                                          }`}
                                         >
                                           <div className="flex items-center gap-2">
                                             <ArrowRightLeft size={13} />
@@ -1001,15 +1150,14 @@ export default function CreateBreakoutModal({
                                           </div>
                                           <ChevronDown
                                             size={12}
-                                            className={`transition-transform opacity-60 ${activeSubMenu === "exchange" ? "rotate-180" : ""
-                                              }`}
+                                            className={`transition-transform opacity-60 ${
+                                              activeSubMenu === "exchange" ? "rotate-180" : ""
+                                            }`}
                                           />
                                         </button>
 
                                         {activeSubMenu === "exchange" && (
-                                          <div
-                                            className="mt-1 ml-2 pl-2 border-l border-[#232328] flex flex-col gap-1.5 max-h-52 overflow-y-auto custom-scrollbar py-1"
-                                          >
+                                          <div className="mt-1 ml-2 pl-2 border-l border-[#232328] flex flex-col gap-1 max-h-52 overflow-y-auto custom-scrollbar py-1">
                                             {rooms
                                               .filter((r) => r.id !== room.id)
                                               .flatMap((otherRoom) =>
@@ -1032,10 +1180,10 @@ export default function CreateBreakoutModal({
                                                     );
                                                     setActiveMenuUserId(null);
                                                   }}
-                                                  className="w-full px-2 py-1 text-left text-xs font-medium text-slate-300 hover:text-white hover:bg-amber-500/20 rounded flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                                                  className="w-full px-2 py-1 text-left text-xs font-medium text-slate-300 hover:text-slate-100 hover:bg-[#232328] rounded flex items-center justify-between gap-2 transition-colors cursor-pointer"
                                                 >
                                                   <span className="truncate">{oInfo.name}</span>
-                                                  <span className="text-[10px] text-slate-500 shrink-0">
+                                                  <span className="text-[11px] text-slate-500 shrink-0">
                                                     ({oRoom.name})
                                                   </span>
                                                 </button>
@@ -1046,10 +1194,10 @@ export default function CreateBreakoutModal({
                                                 r.id !== room.id &&
                                                 r.assignedUserIds.length > 0,
                                             ).length === 0 && (
-                                                <p className="text-[10px] text-slate-500 italic p-1">
-                                                  {t("no_other_participants")}
-                                                </p>
-                                              )}
+                                              <p className="text-xs text-slate-500 italic p-1">
+                                                {t("no_other_participants")}
+                                              </p>
+                                            )}
                                           </div>
                                         )}
                                       </div>
@@ -1067,190 +1215,64 @@ export default function CreateBreakoutModal({
               </div>
             </div>
           )}
-
-          {/* ================= MULTI-SELECT ADD PARTICIPANTS MODAL ================= */}
-          {addModalTargetRoomId && targetRoomForAdd && (
-            <div className="absolute inset-0 z-60 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-sm bg-[#161619] border border-[#232328] rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-scale-in"
-              >
-                {/* Header */}
-                <div className="px-4 py-3 border-b border-[#232328] flex items-center justify-between bg-[#111113]">
-                  <div>
-                    <h3 className="text-xs font-bold text-white">
-                      {t("select_participants_title", {
-                        roomName: targetRoomForAdd.name,
-                      })}
-                    </h3>
-                    <p className="text-[10px] text-slate-400">
-                      {t("unassigned_count", {
-                        count: unassignedParticipants.length,
-                      })}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setAddModalTargetRoomId(null)}
-                    className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-[#232328] transition-colors"
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-
-                {/* Search & Select All */}
-                <div className="p-2.5 border-b border-[#232328] bg-[#111113] flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <Search
-                      size={13}
-                      className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
-                    />
-                    <input
-                      type="text"
-                      placeholder={t("search_participant")}
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full h-7 pl-7 pr-2.5 bg-[#161619] border border-[#232328] text-white text-xs rounded-lg focus:border-blue-500 outline-none"
-                    />
-                  </div>
-
-                  {filteredUnassigned.length > 0 && (
-                    <button
-                      onClick={() => {
-                        if (selectedUserIdsToAdd.length === filteredUnassigned.length) {
-                          setSelectedUserIdsToAdd([]);
-                        } else {
-                          setSelectedUserIdsToAdd(filteredUnassigned.map((p) => p.identity));
-                        }
-                      }}
-                      className="px-2 py-1 bg-[#1a1a1e] hover:bg-[#232328] text-slate-300 text-[11px] font-semibold rounded-lg shrink-0 border border-[#232328] transition-colors"
-                    >
-                      {selectedUserIdsToAdd.length === filteredUnassigned.length
-                        ? t("deselect_all")
-                        : t("select_all")}
-                    </button>
-                  )}
-                </div>
-
-                {/* Participant List */}
-                <div
-                  className="p-2.5 max-h-56 overflow-y-auto custom-scrollbar flex flex-col gap-1.5 bg-[#161619]"
-                >
-                  {filteredUnassigned.length === 0 ? (
-                    <div className="text-center py-6 text-slate-500 text-xs italic">
-                      {t("no_unassigned_found")}
-                    </div>
-                  ) : (
-                    filteredUnassigned.map((p) => {
-                      const isSelected = selectedUserIdsToAdd.includes(p.identity);
-                      return (
-                        <div
-                          key={p.identity}
-                          onClick={() => handleToggleUserSelection(p.identity)}
-                          className={`p-2 rounded-lg border cursor-pointer flex items-center justify-between gap-2.5 transition-colors ${isSelected
-                            ? "bg-blue-600/15 border-blue-500/50 text-white"
-                            : "bg-[#111113] border-[#232328] hover:border-[#333338] text-slate-300 hover:bg-[#1a1a1e]"
-                            }`}
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <div className="w-5 h-5 rounded-full bg-blue-600 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                              {(p.name || p.identity).charAt(0).toUpperCase()}
-                            </div>
-                            <span className="text-xs font-medium truncate">
-                              {p.name || p.identity}
-                            </span>
-                          </div>
-
-                          <div className="shrink-0 text-blue-400">
-                            {isSelected ? (
-                              <CheckSquare size={16} />
-                            ) : (
-                              <Square size={16} className="text-slate-500" />
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {/* Footer */}
-                <div className="p-2.5 border-t border-[#232328] bg-[#111113] flex items-center justify-end gap-2">
-                  <button
-                    onClick={() => setAddModalTargetRoomId(null)}
-                    className="px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-[#232328] rounded-lg transition-colors"
-                  >
-                    {t("cancel")}
-                  </button>
-                  <button
-                    onClick={handleConfirmAddUsers}
-                    disabled={selectedUserIdsToAdd.length === 0}
-                    className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white text-xs font-bold rounded-lg shadow-md shadow-blue-500/20 transition-all flex items-center gap-1.5"
-                  >
-                    <Plus size={13} />
-                    {t("add_selected", { count: selectedUserIdsToAdd.length })}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* MODAL FOOTER */}
-        <div className="px-5 py-3.5 border-t border-[#232328] bg-[#111113] flex items-center justify-between shrink-0 relative">
+        {/* MODAL FOOTER (đồng bộ style nút với CreatePollModal, không đổ bóng/tỏa sáng) */}
+        <div className="px-6 py-4 border-t border-[#232328] bg-[#161619] flex items-center justify-between shrink-0 relative">
           <div className="flex items-center gap-2">
             {step === 2 && (
               <>
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-400 hover:text-white hover:bg-[#232328] rounded-lg transition-colors flex items-center gap-1.5"
+                  className="px-3 py-2 text-sm font-medium text-slate-300 hover:text-slate-100 hover:bg-[#232328] rounded-xl transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ArrowLeft size={14} /> {t("btn_back")}
+                  <ArrowLeft size={15} /> {t("btn_back")}
                 </button>
 
-                {/* Settings / Options Button (Zoom-Style Options Gear) */}
+                {/* Settings / Options Button */}
                 <div className="relative" ref={settingsRef}>
                   <button
                     type="button"
                     onClick={() => setIsSettingsOpen((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-all ${isSettingsOpen || isAutoCloseEnabled
-                      ? "bg-blue-600/15 border-blue-500/40 text-blue-400"
-                      : "bg-[#161619] border-[#232328] text-slate-300 hover:text-white hover:bg-[#232328]"
-                      }`}
+                    className={`px-3 py-2 rounded-xl text-sm font-medium flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                      isSettingsOpen || isAutoCloseEnabled
+                        ? "bg-[#1f1f23] border-blue-500/60 text-blue-400"
+                        : "bg-[#1f1f23] border-[#2e2e35] text-slate-300 hover:text-slate-100 hover:bg-[#232328]"
+                    }`}
                     title={t("options_button")}
                   >
-                    <Settings size={13} className={isAutoCloseEnabled ? "text-blue-400" : ""} />
+                    <Settings size={14} className={isAutoCloseEnabled ? "text-blue-400" : ""} />
                     <span>{t("options_button")}</span>
                     {isAutoCloseEnabled && (
                       <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
                     )}
                   </button>
 
-                  {/* Settings Popover / Dropdown Menu */}
+                  {/* Settings Popover */}
                   {isSettingsOpen && (
-                    <div className="absolute left-0 bottom-full mb-2 z-70 w-80 bg-[#161619] border border-[#232328] rounded-xl shadow-2xl p-3.5 flex flex-col gap-3 animate-scale-in">
-                      <div className="flex items-center justify-between border-b border-[#232328] pb-2">
-                        <div className="flex items-center gap-1.5 text-xs font-bold text-white">
-                          <Settings size={14} className="text-blue-400" />
+                    <div className="absolute left-0 bottom-full mb-2 z-50 w-80 bg-[#161619] border border-[#232328] rounded-xl p-4 flex flex-col gap-3">
+                      <div className="flex items-center justify-between border-b border-[#232328] pb-2.5">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                          <Settings size={15} className="text-blue-400" />
                           <span>{t("options_title")}</span>
                         </div>
                         <button
                           type="button"
                           onClick={() => setIsSettingsOpen(false)}
-                          className="text-slate-400 hover:text-white p-0.5 rounded hover:bg-[#232328] transition-colors"
+                          className="text-slate-400 hover:text-slate-200 p-1 rounded-lg hover:bg-[#232328] transition-colors cursor-pointer"
                         >
-                          <X size={14} />
+                          <X size={15} />
                         </button>
                       </div>
 
-                      {/* Auto close option */}
                       <div className="flex flex-col gap-2">
                         <label className="flex items-start gap-2.5 cursor-pointer select-none">
                           <input
                             type="checkbox"
                             checked={isAutoCloseEnabled}
                             onChange={(e) => setIsAutoCloseEnabled(e.target.checked)}
-                            className="mt-0.5 rounded border-[#232328] text-blue-600 focus:ring-0 focus:ring-offset-0 bg-[#111113]"
+                            className="mt-0.5 w-4 h-4 rounded border-[#3a3a44] text-blue-500 focus:ring-blue-500 focus:ring-offset-0 bg-[#2a2a32] cursor-pointer"
                           />
                           <div className="text-xs text-slate-200">
                             <span>{t("auto_close_checkbox")}</span>
@@ -1264,7 +1286,7 @@ export default function CreateBreakoutModal({
                                 onChange={(e) =>
                                   setAutoCloseMinutes(Math.max(1, Number(e.target.value)))
                                 }
-                                className="w-14 h-7 bg-[#111113] border border-[#232328] disabled:opacity-40 text-white text-center font-mono font-bold text-xs rounded focus:border-blue-500 outline-none"
+                                className="w-16 h-8 bg-[#1f1f23] border border-[#2e2e35] disabled:opacity-40 text-slate-100 text-center font-mono font-semibold text-xs rounded-lg focus:outline-none focus:border-blue-500/80"
                               />
                               <span className="text-slate-400 text-xs">{t("minutes_unit")}</span>
                             </div>
@@ -1272,9 +1294,9 @@ export default function CreateBreakoutModal({
                         </label>
                       </div>
 
-                      <div className="pt-2 border-t border-[#232328] flex items-center justify-between text-[11px] text-slate-400">
+                      <div className="pt-2.5 border-t border-[#232328] flex items-center justify-between text-xs text-slate-400">
                         <span>{t("status_label")}</span>
-                        <span className="font-semibold text-slate-300">
+                        <span className="font-medium text-slate-200">
                           {isAutoCloseEnabled
                             ? t("time_limit", { count: autoCloseMinutes })
                             : t("unlimited_time")}
@@ -1287,36 +1309,40 @@ export default function CreateBreakoutModal({
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-semibold text-slate-300 hover:bg-[#232328] rounded-lg transition-colors"
+              disabled={isLoading}
+              className="px-4 py-2 rounded-xl text-sm font-medium text-slate-300 hover:bg-[#232328] hover:text-slate-100 transition-colors cursor-pointer disabled:opacity-50"
             >
               {t("cancel")}
             </button>
 
             {step === 1 ? (
               <button
+                type="button"
                 onClick={handleProceedToStep2}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-lg shadow-blue-500/20 transition-all"
+                className="px-5 py-2 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-500 text-white flex items-center gap-2 transition-colors cursor-pointer"
               >
-                {t("btn_next")}
-                <ArrowRight size={14} />
+                <span>{t("btn_next")}</span>
+                <ArrowRight size={15} />
               </button>
             ) : (
               <button
+                type="button"
                 onClick={handleSubmit}
                 disabled={isLoading}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-lg shadow-blue-500/20 transition-all"
+                className="px-5 py-2 rounded-xl text-sm font-semibold bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white flex items-center gap-2 transition-colors cursor-pointer"
               >
-                {isLoading && <Loader2 size={14} className="animate-spin" />}
-                {t("start_breakout")}
+                {isLoading && <Loader2 size={16} className="animate-spin" />}
+                <span>{t("start_breakout")}</span>
               </button>
             )}
           </div>
         </div>
       </div>
-    </>,
+    </div>,
     document.body,
   );
 }

@@ -3,7 +3,7 @@
 
 import { useIsRecording, useRoomContext } from "@livekit/components-react";
 import { RoomEvent } from "livekit-client";
-import { Grid2X2, X, Users, MessageSquare, BarChart2, Captions, ShieldCheck } from "lucide-react";
+import { Blocks, X, Users, MessageSquare, BarChart2, Captions, ShieldCheck } from "lucide-react";
 import { useState, useEffect, useRef, useMemo } from "react";
 import localforage from "localforage";
 import "@livekit/components-styles";
@@ -250,7 +250,7 @@ export default function MeetingRoomContent({
       <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden transition-all duration-300">
         <header className="relative z-50 h-12 shrink-0 px-4 flex items-center justify-between bg-[#111113] border-b border-[#232328]">
           <div className="flex items-center gap-2 min-w-0">
-            {isBreakoutRoom && <Grid2X2 size={16} className="text-blue-400 shrink-0" />}
+            {isBreakoutRoom && <Blocks size={16} className="text-blue-400 shrink-0" />}
 
             {/* Cụm tên phòng / kênh và biểu tượng khiên an toàn */}
             <div className="flex items-center gap-1.5 min-w-0">
