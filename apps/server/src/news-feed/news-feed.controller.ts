@@ -12,6 +12,7 @@ import {
   BadRequestException,
 } from "@nestjs/common";
 import { SupabaseGuard } from "../core/guards/supabase.guard";
+import { ThrottlerGuard, Throttle } from "nestjs-advanced-rate-limiter";
 import { NewsFeedService } from "./news-feed.service";
 import { CreatePostDto } from "./dto/create-post.dto";
 import { CreateCommentDto } from "./dto/create-comment.dto";
@@ -92,6 +93,8 @@ export class NewsFeedController {
   }
 
   @Post("posts/signed-url")
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ algorithm: "token-bucket", capacity: 20, refillRate: 2 })
   async createSignedUploadUrl(@Body("fileName") fileName: string) {
     if (!fileName) {
       throw new BadRequestException("fileName là bắt buộc");

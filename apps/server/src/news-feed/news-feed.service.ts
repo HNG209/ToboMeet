@@ -15,7 +15,7 @@ import {
   CalendarEventDocument,
 } from "../calendar/schemas/calendar-event.schema";
 import { MeetingsGateway } from "../meetings/meetings.gateway";
-import { SupabaseService } from "../supabase/supabase.service";
+import { R2StorageService } from "../r2-storage/r2-storage.service";
 import { CreatePostDto } from "./dto/create-post.dto";
 import { CreateCommentDto } from "./dto/create-comment.dto";
 import { EventEmitter2 } from "@nestjs/event-emitter";
@@ -72,7 +72,7 @@ export class NewsFeedService {
     @InjectModel(CalendarEvent.name)
     private readonly calendarEventModel: Model<CalendarEventDocument>,
     private readonly meetingsGateway: MeetingsGateway,
-    private readonly supabaseService: SupabaseService,
+    private readonly r2StorageService: R2StorageService,
     private readonly eventEmitter: EventEmitter2,
   ) {}
 
@@ -743,32 +743,9 @@ export class NewsFeedService {
   }
 
   /**
-   * Khởi tạo bucket và sinh Signed Upload URL cho file phương tiện đính kèm bảng tin
+   * Sinh Signed Upload URL trên Cloudflare R2 cho file phương tiện đính kèm bảng tin
    */
-  private async ensureBucketExists(bucketName: string) {
-    try {
-      const { data: buckets, error: listError } =
-        await this.supabaseService.admin.storage.listBuckets();
-      if (listError) throw listError;
-      const exists = buckets.some((b) => b.name === bucketName);
-      if (!exists) {
-        const { error: createError } =
-          await this.supabaseService.admin.storage.createBucket(bucketName, {
-            public: true,
-            fileSizeLimit: 50 * 1024 * 1024, // 50MB limit (compatible with Supabase free tier)
-          });
-        if (createError) throw createError;
-      }
-    } catch (err) {
-      console.error(`Failed to ensure bucket "${bucketName}" exists:`, err);
-      throw err;
-    }
-  }
-
   async createSignedUploadUrl(originalFileName: string) {
-    const bucketName = "news-feed-attachments";
-    await this.ensureBucketExists(bucketName);
-
     const now = new Date();
     const year = now.getFullYear().toString();
     const month = (now.getMonth() + 1).toString().padStart(2, "0");
@@ -776,27 +753,22 @@ export class NewsFeedService {
     const timestamp = Date.now();
     const ext = path.extname(originalFileName).toLowerCase();
     const uniqueFileName = `${uuid}-${timestamp}${ext}`;
-    const filePath = `${year}/${month}/${uniqueFileName}`;
+    const filePath = `news-feed-attachments/${year}/${month}/${uniqueFileName}`;
 
-    const { data, error } = await this.supabaseService.admin.storage
-      .from(bucketName)
-      .createSignedUploadUrl(filePath);
+    try {
+      const { signedUrl, publicUrl } =
+        await this.r2StorageService.createPresignedUploadUrl(filePath);
 
-    if (error) {
+      return {
+        signedUrl,
+        url: publicUrl,
+        fileName: uniqueFileName,
+      };
+    } catch (error: any) {
       throw new BadRequestException(
-        `Không thể tạo signed upload URL: ${error.message}`,
+        `Không thể tạo signed upload URL: ${error?.message || "Unknown error"}`,
       );
     }
-
-    const { data: publicUrlData } = this.supabaseService.admin.storage
-      .from(bucketName)
-      .getPublicUrl(filePath);
-
-    return {
-      signedUrl: data.signedUrl,
-      url: publicUrlData.publicUrl,
-      fileName: uniqueFileName,
-    };
   }
 
   async getPostReactions(postId: string, userId: string) {

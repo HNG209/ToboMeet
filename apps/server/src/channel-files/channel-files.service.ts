@@ -12,7 +12,7 @@ import { Room, RoomDocument } from "../rooms/schemas/room.schema";
 import { User, UserDocument } from "../users/schemas/user.schema";
 import { ChannelFile, ChannelFileDocument } from "./schemas/channel-file.schema";
 import { UserPinnedFile, UserPinnedFileDocument } from "./schemas/user-pinned-file.schema";
-import { SupabaseService } from "../supabase/supabase.service";
+import { R2StorageService } from "../r2-storage/r2-storage.service";
 import { RoomsGateway } from "../rooms/rooms.gateway";
 import { CreateFileMetaDto } from "./dto/channel-files.dto";
 import type * as archiver from "archiver";
@@ -20,7 +20,7 @@ import { normalizeRole } from "../rooms/helpers/room-role.helper";
 
 @Injectable()
 export class ChannelFilesService {
-  private readonly bucketName = "channel-files";
+  private readonly folderPrefix = "channel-files";
 
   constructor(
     @InjectModel(Room.name) private readonly roomModel: Model<RoomDocument>,
@@ -29,31 +29,9 @@ export class ChannelFilesService {
     private readonly fileModel: Model<ChannelFileDocument>,
     @InjectModel(UserPinnedFile.name)
     private readonly userPinnedFileModel: Model<UserPinnedFileDocument>,
-    private readonly supabaseService: SupabaseService,
+    private readonly r2StorageService: R2StorageService,
     private readonly roomsGateway: RoomsGateway,
   ) {}
-
-  private async ensureBucketExists() {
-    try {
-      const { data: buckets, error: listError } =
-        await this.supabaseService.admin.storage.listBuckets();
-      if (listError) throw listError;
-      const exists = buckets.some((b) => b.name === this.bucketName);
-      if (!exists) {
-        const { error: createError } =
-          await this.supabaseService.admin.storage.createBucket(
-            this.bucketName,
-            {
-              public: true,
-              fileSizeLimit: 50 * 1024 * 1024, // 50MB
-            },
-          );
-        if (createError) throw createError;
-      }
-    } catch (err) {
-      console.error(`Failed to ensure bucket "${this.bucketName}" exists:`, err);
-    }
-  }
 
   /**
    * Kiểm tra user có thuộc room & channel (bao gồm Private Channel check)
@@ -155,8 +133,6 @@ export class ChannelFilesService {
     const room = await this.assertChannelAccess(userId, roomId, channelId);
     this.assertCanManageFiles(room, channelId, userId);
 
-    await this.ensureBucketExists();
-
     const now = new Date();
     const year = now.getFullYear().toString();
     const month = (now.getMonth() + 1).toString().padStart(2, "0");
@@ -164,27 +140,22 @@ export class ChannelFilesService {
     const timestamp = Date.now();
     const ext = path.extname(originalFileName).toLowerCase();
     const uniqueFileName = `${uuid}-${timestamp}${ext}`;
-    const filePath = `${roomId}/${channelId}/${year}/${month}/${uniqueFileName}`;
+    const filePath = `${this.folderPrefix}/${roomId}/${channelId}/${year}/${month}/${uniqueFileName}`;
 
-    const { data, error } = await this.supabaseService.admin.storage
-      .from(this.bucketName)
-      .createSignedUploadUrl(filePath);
+    try {
+      const { signedUrl, publicUrl, key } =
+        await this.r2StorageService.createPresignedUploadUrl(filePath);
 
-    if (error) {
+      return {
+        signedUrl,
+        publicUrl,
+        storagePath: key,
+      };
+    } catch (error: any) {
       throw new BadRequestException(
-        `Không thể tạo signed upload URL: ${error.message}`,
+        `Không thể tạo signed upload URL: ${error?.message || "Unknown error"}`,
       );
     }
-
-    const { data: publicUrlData } = this.supabaseService.admin.storage
-      .from(this.bucketName)
-      .getPublicUrl(filePath);
-
-    return {
-      signedUrl: data.signedUrl,
-      publicUrl: publicUrlData.publicUrl,
-      storagePath: filePath,
-    };
   }
 
   /**
@@ -322,11 +293,9 @@ export class ChannelFilesService {
     if (!file.isFolder) {
       if (file.storagePath) {
         try {
-          await this.supabaseService.admin.storage
-            .from(this.bucketName)
-            .remove([file.storagePath]);
+          await this.r2StorageService.deleteObject(file.storagePath);
         } catch (err) {
-          console.error(`Failed to remove file from Supabase storage:`, err);
+          console.error(`Failed to remove file from R2 storage:`, err);
         }
       }
     } else {
@@ -366,17 +335,17 @@ export class ChannelFilesService {
       }
     }
 
-    const options = download ? { download: downloadName } : undefined;
+    try {
+      const downloadUrl = await this.r2StorageService.createPresignedDownloadUrl(
+        file.storagePath,
+        60,
+        download ? downloadName : undefined,
+      );
 
-    const { data, error } = await this.supabaseService.admin.storage
-      .from(this.bucketName)
-      .createSignedUrl(file.storagePath, 60, options);
-
-    if (error || !data) {
+      return { downloadUrl, fileName: downloadName };
+    } catch {
       throw new BadRequestException("Không thể tạo liên kết tải xuống.");
     }
-
-    return { downloadUrl: data.signedUrl, fileName: downloadName };
   }
 
   /**
@@ -418,17 +387,10 @@ export class ChannelFilesService {
       } else {
         if (!item.storagePath) continue;
         try {
-          const { data, error } = await this.supabaseService.admin.storage
-            .from(this.bucketName)
-            .download(item.storagePath);
-          if (error || !data) {
-            console.error(`Failed to download file ${item.fileName} from Supabase:`, error);
-            continue;
-          }
-          const buffer = Buffer.from(await data.arrayBuffer());
+          const buffer = await this.r2StorageService.getObjectBuffer(item.storagePath);
           archive.append(buffer, { name: itemPath });
         } catch (err) {
-          console.error(`Error downloading file ${item.fileName}:`, err);
+          console.error(`Error downloading file ${item.fileName} from R2:`, err);
         }
       }
     }

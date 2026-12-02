@@ -1,7 +1,7 @@
 import React from "react";
 import { View, Text, TouchableOpacity, Image, Platform } from "react-native";
 import { useRouter } from "expo-router";
-import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
+import { useGetMeQuery } from "../../lib/redux/api/usersApi";
 import { useDashboardDrawer } from "./DashboardDrawerContext";
 import { Bot } from "../common/BotIcon";
 

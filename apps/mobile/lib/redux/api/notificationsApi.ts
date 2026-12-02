@@ -1,5 +1,5 @@
 import { NotificationResponse, PageResponse } from "@tobomeet/shared/types";
-import { baseApi } from "../../api/baseApi";
+import { baseApi } from "./baseApi";
 
 export type GetNotificationsArgs = {
   cursor?: string;

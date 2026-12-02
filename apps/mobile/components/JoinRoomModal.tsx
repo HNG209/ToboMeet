@@ -10,7 +10,7 @@ import {
   Platform,
 } from "react-native";
 import { useTranslation } from "react-i18next";
-import { useJoinRoomMutation } from "../lib/redux/features/rooms/roomsApi";
+import { useJoinRoomMutation } from "../lib/redux/api/roomsApi";
 import { Feather } from "@expo/vector-icons";
 
 interface JoinRoomModalProps {

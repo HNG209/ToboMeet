@@ -12,9 +12,9 @@ import {
   useJoinMeetingMutation,
   useLazyGetMemberStatusQuery,
   useReturnToMainRoomMutation,
-} from "../lib/redux/features/meetings/meetingsApi";
+} from "../lib/redux/api/meetingsApi";
 import { useDeviceId } from "./useDeviceId";
-import { useGetMeQuery } from "../lib/redux/features/users/usersApi";
+import { useGetMeQuery } from "../lib/redux/api/usersApi";
 
 export function useMeetingSession() {
   const { code } = useLocalSearchParams<{ code: string }>();

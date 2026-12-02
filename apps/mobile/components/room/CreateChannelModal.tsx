@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import { useTranslation } from "react-i18next";
 import { Feather } from "@expo/vector-icons";
-import { useAddChannelMutation } from "../../lib/redux/features/rooms/roomsApi";
+import { useAddChannelMutation } from "../../lib/redux/api/roomsApi";
 import { toast } from "../../lib/toast";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RoomMemberResponse } from "@tobomeet/shared/types";

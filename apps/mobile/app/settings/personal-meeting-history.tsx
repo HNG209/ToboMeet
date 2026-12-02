@@ -2,8 +2,8 @@ import React, { useState, useEffect } from "react";
 import { View, ActivityIndicator, Text } from "react-native";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
-import { useEnsurePersonalMeetingMutation } from "../../lib/redux/features/meetings/meetingsApi";
+import { useGetMeQuery } from "../../lib/redux/api/usersApi";
+import { useEnsurePersonalMeetingMutation } from "../../lib/redux/api/meetingsApi";
 import ChannelSessionsTab from "../../components/room/ChannelSessionsTab";
 import { toast } from "../../lib/toast";
 

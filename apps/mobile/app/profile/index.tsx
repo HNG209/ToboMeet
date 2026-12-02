@@ -21,7 +21,7 @@ import {
   useGetMeQuery,
   useUpdateProfileMutation,
   useGetAvatarUploadPresignedUrlMutation,
-} from "../../lib/redux/features/users/usersApi";
+} from "../../lib/redux/api/usersApi";
 import { validatePasswordPolicy } from "@tobomeet/shared/utils";
 
 export default function ProfileScreen() {

@@ -2,7 +2,7 @@ import React from "react";
 import { Tabs } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import { View } from "react-native";
-import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
+import { useGetMeQuery } from "../../lib/redux/api/usersApi";
 import { useNotificationCacheManager } from "../../hooks/useNotificationCacheManager";
 import { useTranslation } from "react-i18next";
 import {

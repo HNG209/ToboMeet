@@ -1,5 +1,5 @@
 import { PageResponse, UserResponse } from "@tobomeet/shared/types";
-import { baseApi } from "../../api/baseApi";
+import { baseApi } from "./baseApi";
 
 export interface UserSession {
   id: string;

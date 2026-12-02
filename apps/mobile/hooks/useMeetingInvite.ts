@@ -1,8 +1,8 @@
 import { useState, useMemo, useEffect } from "react";
 import { useGlobalUserSearch } from "./useGlobalUserSearch";
 import { Participant } from "livekit-client";
-import { useGetRoomMembersQuery } from "../lib/redux/features/rooms/roomsApi";
-import { useSendMeetingInviteMutation } from "../lib/redux/features/meetings/meetingsApi";
+import { useGetRoomMembersQuery } from "../lib/redux/api/roomsApi";
+import { useSendMeetingInviteMutation } from "../lib/redux/api/meetingsApi";
 import { toast } from "../lib/toast";
 import { useTranslation } from "react-i18next";
 import { useMeetingSessionContext } from "../components/meeting/contexts/MeetingSessionContext";

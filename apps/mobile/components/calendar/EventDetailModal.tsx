@@ -17,8 +17,8 @@ import {
   useLeaveCalendarEventMutation,
   useToggleCalendarNotificationMutation,
 } from "../../lib/redux/api/calendarApi";
-import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
-import { useGetRoomByIdQuery } from "../../lib/redux/features/rooms/roomsApi";
+import { useGetMeQuery } from "../../lib/redux/api/usersApi";
+import { useGetRoomByIdQuery } from "../../lib/redux/api/roomsApi";
 import InviteCalendarModal from "./InviteCalendarModal";
 import DeleteEventConfirmModal from "./DeleteEventConfirmModal";
 import ToggleNotificationConfirmModal from "./ToggleNotificationConfirmModal";

@@ -29,7 +29,7 @@ import {
   useUnpinMessageMutation,
   useGetPinnedMessagesQuery,
 } from "../../lib/redux/api/directChatApi";
-import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
+import { useGetMeQuery } from "../../lib/redux/api/usersApi";
 import { useChatSocket } from "../../hooks/useChatSocket";
 import {
   DirectMessageResponse,

@@ -16,7 +16,7 @@ import {
   useDeletePostMutation,
   useTogglePostReactionMutation,
   newsFeedApi,
-} from "../../lib/redux/features/newsFeed/newsFeedApi";
+} from "../../lib/redux/api/newsFeedApi";
 import { useUpdateCalendarRsvpMutation } from "../../lib/redux/api/calendarApi";
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "../../lib/redux/store";

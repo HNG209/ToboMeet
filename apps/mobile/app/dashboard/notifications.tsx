@@ -12,7 +12,7 @@ import { Feather } from "@expo/vector-icons";
 import Toast from "react-native-toast-message";
 import { useTranslation } from "react-i18next";
 import { useNotifications } from "../../hooks/useNotifications";
-import { useLazyExchangeSessionQuery } from "../../lib/redux/features/meetings/meetingsApi";
+import { useLazyExchangeSessionQuery } from "../../lib/redux/api/meetingsApi";
 import { useUpdateCalendarRsvpMutation } from "../../lib/redux/api/calendarApi";
 import { NotificationResponse } from "@tobomeet/shared/types";
 import DashboardHeader from "../../components/dashboard/DashboardHeader";

@@ -19,7 +19,7 @@ import {
   useDeleteCommentMutation,
   useToggleCommentReactionMutation,
   CommentDto,
-} from "../../lib/redux/features/newsFeed/newsFeedApi";
+} from "../../lib/redux/api/newsFeedApi";
 import { REACTION_ICONS } from "./ReactionPicker";
 import { renderFormattedText } from "../../utils/markdownParser";
 

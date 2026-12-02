@@ -27,7 +27,7 @@ import {
 } from "@tobomeet/shared/types";
 import { MeetingsGateway } from "./meetings.gateway";
 import { AppException } from "../core/exceptions/app.exception";
-import { SupabaseService } from "../supabase/supabase.service";
+import { R2StorageService } from "../r2-storage/r2-storage.service";
 import { isLoadTestMode, createMockLiveKitProxy } from "./utils/mock-livekit.util";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
@@ -40,11 +40,11 @@ import { Attendance, AttendanceDocument } from "./schemas/attendance.schema";
 export class MeetingsService {
   private livekitRoomService: RoomServiceClient;
   private agentDispatchClient: AgentDispatchClient | null = null;
-  private readonly BUCKET_NAME = "meeting-chat";
+  private readonly MEETING_CHAT_FOLDER = "meeting-chat";
   private readonly STT_AGENT_NAME = "stt-transcriber";
   constructor(
     private eventEmitter: EventEmitter2,
-    private readonly supabaseService: SupabaseService,
+    private readonly r2StorageService: R2StorageService,
     @InjectModel(Meeting.name) private meetingModel: Model<MeetingDocument>,
     @InjectModel(MeetingSession.name)
     private sessionModel: Model<MeetingSessionDocument>,
@@ -1166,27 +1166,16 @@ export class MeetingsService {
         .substring(0, 20);
       const uniqueFileName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}-${safeName}.${fileExtension}`;
 
-      // Phân loại theo meeting code
-      const filePath = `${meetingCode}/${uniqueFileName}`;
+      // Phân loại theo thư mục con meeting-chat/<meetingCode> trong bucket R2
+      const filePath = `${this.MEETING_CHAT_FOLDER}/${meetingCode}/${uniqueFileName}`;
 
-      // Gọi hàm tạo URL upload tạm thời (Hết hạn sau 60 giây)
-      const { data, error } = await this.supabaseService.admin.storage
-        .from(this.BUCKET_NAME)
-        .createSignedUploadUrl(filePath);
-
-      if (error) {
-        console.error("Supabase Storage Error:", error);
-        throw new AppException(ErrorCode.SERVER_ERROR);
-      }
-
-      // Lấy Public URL để lưu vào database
-      const { data: publicUrlData } = this.supabaseService.admin.storage
-        .from(this.BUCKET_NAME)
-        .getPublicUrl(filePath);
+      // Tạo presigned PUT URL upload trực tiếp lên Cloudflare R2
+      const { signedUrl, publicUrl } =
+        await this.r2StorageService.createPresignedUploadUrl(filePath);
 
       return {
-        presignedUrl: data.signedUrl,
-        publicUrl: publicUrlData.publicUrl,
+        presignedUrl: signedUrl,
+        publicUrl,
       };
     } catch (error) {
       console.error(error);

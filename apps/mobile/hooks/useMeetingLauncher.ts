@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "expo-router";
 import { toast } from "../lib/toast";
-import { useEnsureChannelMeetingMutation } from "../lib/redux/features/meetings/meetingsApi";
+import { useEnsureChannelMeetingMutation } from "../lib/redux/api/meetingsApi";
 
 interface UseMeetingLauncherProps {
   roomId: string;

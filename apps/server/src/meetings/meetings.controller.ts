@@ -195,7 +195,8 @@ export class MeetingsController {
    * Xin presigned upload url để upload file lên chat của meeting
    */
   @Post("presigned")
-  @UseGuards(SupabaseGuard)
+  @UseGuards(SupabaseGuard, ThrottlerGuard)
+  @Throttle({ algorithm: "token-bucket", capacity: 20, refillRate: 2 })
   async getPresignedUrl(
     @Body() body: { fileName: string; meetingCode: string },
   ) {

@@ -1,8 +1,8 @@
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "../lib/redux/store";
 import { NotificationResponse } from "@tobomeet/shared/types";
-import { notificationsApi } from "../lib/redux/features/notifications/notificationsApi";
-import { usersApi } from "../lib/redux/features/users/usersApi";
+import { notificationsApi } from "../lib/redux/api/notificationsApi";
+import { usersApi } from "../lib/redux/api/usersApi";
 
 export function useNotificationCacheManager() {
   const dispatch = useDispatch<AppDispatch>();

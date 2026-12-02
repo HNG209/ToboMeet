@@ -1,6 +1,6 @@
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "../lib/redux/store";
-import { roomsApi } from "../lib/redux/features/rooms/roomsApi";
+import { roomsApi } from "../lib/redux/api/roomsApi";
 
 export function useRoomCacheManager() {
   const dispatch = useDispatch<AppDispatch>();

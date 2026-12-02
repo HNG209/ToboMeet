@@ -1,5 +1,5 @@
 import { RoomMemberResponse, RoomResponse } from "@tobomeet/shared/types";
-import { baseApi } from "../../api/baseApi";
+import { baseApi } from "./baseApi";
 
 export const roomsApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({

@@ -9,7 +9,10 @@ import { CreateReportDto } from "./dto/create-report.dto";
 import { CreateRoomReportDto, UpdateRoomReportStatusDto } from "./dto/create-room-report.dto";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import * as nodemailer from "nodemailer";
+import * as path from "path";
+import * as crypto from "crypto";
 import { MeetingsService } from "../meetings/meetings.service";
+import { R2StorageService } from "../r2-storage/r2-storage.service";
 
 @Injectable()
 export class ReportsService {
@@ -27,6 +30,7 @@ export class ReportsService {
     private readonly eventEmitter: EventEmitter2,
     @Inject(forwardRef(() => MeetingsService))
     private readonly meetingsService: MeetingsService,
+    private readonly r2StorageService: R2StorageService,
   ) {
     const host = process.env.SMTP_HOST || "smtp.gmail.com";
     const port = parseInt(process.env.SMTP_PORT || "587", 10);
@@ -43,6 +47,35 @@ export class ReportsService {
         pass,
       },
     });
+  }
+
+  /**
+   * Sinh Signed Upload URL trên Cloudflare R2 cho bằng chứng báo cáo / tệp đính kèm (report-evidence/YYYY/MM/)
+   */
+  async createEvidenceSignedUploadUrl(originalFileName: string) {
+    const now = new Date();
+    const year = now.getFullYear().toString();
+    const month = (now.getMonth() + 1).toString().padStart(2, "0");
+    const uuid = crypto.randomUUID();
+    const timestamp = Date.now();
+    const ext = path.extname(originalFileName).toLowerCase();
+    const uniqueFileName = `${uuid}-${timestamp}${ext}`;
+    const filePath = `report-evidence/${year}/${month}/${uniqueFileName}`;
+
+    try {
+      const { signedUrl, publicUrl } =
+        await this.r2StorageService.createPresignedUploadUrl(filePath);
+
+      return {
+        signedUrl,
+        url: publicUrl,
+        fileName: uniqueFileName,
+      };
+    } catch (error: any) {
+      throw new BadRequestException(
+        `Không thể tạo signed upload URL: ${error?.message || "Unknown error"}`,
+      );
+    }
   }
 
   async createReport(
@@ -99,9 +132,12 @@ export class ReportsService {
       throw new BadRequestException("Bạn không thể tự báo cáo phòng họp của mình");
     }
 
-    // Kiểm tra xem reporter có phải là thành viên trong phòng họp này không
+    // Kiểm tra xem reporter có phải là thành viên đang hoạt động trong phòng họp này không
     const isMember = room.members.some(
-      (member) => member.userId === reporterId && member.status === "ACTIVE",
+      (member) =>
+        member.userId === reporterId &&
+        member.status?.toLowerCase() !== "removed" &&
+        member.status?.toLowerCase() !== "left",
     );
     if (!isMember && room.ownerId !== reporterId) {
       throw new BadRequestException("Chỉ thành viên đã tham gia phòng mới được phép báo cáo");

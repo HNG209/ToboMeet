@@ -16,7 +16,7 @@ import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import { useParticipantManager } from "../../hooks/useParticipantManager";
-import { useStartBreakoutSessionMutation } from "../../lib/redux/features/meetings/meetingsApi";
+import { useStartBreakoutSessionMutation } from "../../lib/redux/api/meetingsApi";
 import { CreateBreakoutRoomDto } from "@tobomeet/shared/types";
 import { toast } from "../../lib/toast";
 

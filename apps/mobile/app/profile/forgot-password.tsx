@@ -14,7 +14,7 @@ import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "../../lib/toast";
 import { supabaseAuth } from "../../lib/supabase";
-import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
+import { useGetMeQuery } from "../../lib/redux/api/usersApi";
 import { validatePasswordPolicy } from "@tobomeet/shared/utils";
 
 type Step = "email" | "otp" | "reset" | "success";

@@ -24,8 +24,8 @@ import {
   useGetRoomMembersQuery,
   useRemoveMemberMutation,
   useLeaveChannelMutation,
-} from "../../lib/redux/features/rooms/roomsApi";
-import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
+} from "../../lib/redux/api/roomsApi";
+import { useGetMeQuery } from "../../lib/redux/api/usersApi";
 import { useGlobalUserSearch } from "../../hooks/useGlobalUserSearch";
 import { Feather } from "@expo/vector-icons";
 import { socket } from "../../lib/socket";
@@ -35,11 +35,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRoomUpdateListener } from "../../hooks/socket/useRoomUpdateListener";
 import { useMeetingDeviceStatus } from "../../hooks/useMeetingDeviceStatus";
 import { useMeetingLauncher } from "../../hooks/useMeetingLauncher";
-import { meetingsApi } from "../../lib/redux/features/meetings/meetingsApi";
+import { meetingsApi } from "../../lib/redux/api/meetingsApi";
 import {
   useGetPostsQuery,
   PostDto,
-} from "../../lib/redux/features/newsFeed/newsFeedApi";
+} from "../../lib/redux/api/newsFeedApi";
 import PostItem from "../../components/newsFeed/PostItem";
 import CreatePostModal from "../../components/newsFeed/CreatePostModal";
 import ReportUserModal from "../../components/room/ReportUserModal";

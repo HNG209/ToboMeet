@@ -17,7 +17,7 @@ import {
   useEnsureChannelMeetingMutation,
   useGetSessionAttendanceQuery,
   useGetSessionDetailsQuery,
-} from "../../lib/redux/features/meetings/meetingsApi";
+} from "../../lib/redux/api/meetingsApi";
 import { useFetchMeetingSession } from "../../hooks/useFetchMeetingSession";
 import {
   MeetingSessionResponse,

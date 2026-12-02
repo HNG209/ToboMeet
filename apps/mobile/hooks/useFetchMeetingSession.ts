@@ -1,4 +1,4 @@
-import { useGetMeetingSessionsQuery } from "../lib/redux/features/meetings/meetingsApi";
+import { useGetMeetingSessionsQuery } from "../lib/redux/api/meetingsApi";
 import { useState, useEffect, useCallback } from "react";
 import { MeetingSessionResponse } from "@tobomeet/shared/types";
 

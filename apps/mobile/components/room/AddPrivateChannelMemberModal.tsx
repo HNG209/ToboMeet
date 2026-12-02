@@ -12,7 +12,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useAddChannelMemberMutation } from "../../lib/redux/features/rooms/roomsApi";
+import { useAddChannelMemberMutation } from "../../lib/redux/api/roomsApi";
 import { useGlobalUserSearch } from "../../hooks/useGlobalUserSearch";
 import { toast } from "../../lib/toast";
 import { ChannelResponse, UserResponse } from "@tobomeet/shared/types";

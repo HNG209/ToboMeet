@@ -1,4 +1,4 @@
-import { baseApi } from "../../api/baseApi";
+import { baseApi } from "./baseApi";
 
 export interface CreateReportDto {
   reportedUserId: string;
@@ -37,10 +37,10 @@ export const reportsApi = baseApi.injectEndpoints({
     }),
     getReportSignedUrl: builder.mutation<
       { signedUrl: string; url: string; fileName: string },
-      { fileName: string; mimeType: string }
+      { fileName: string; mimeType?: string }
     >({
       query: (body) => ({
-        url: "/uploads/report-evidence/signed-url",
+        url: "/reports/evidence/signed-url",
         method: "POST",
         data: body,
       }),

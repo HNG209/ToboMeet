@@ -7,7 +7,7 @@ import {
   useToggleMeetingChatMutation,
   useToggleWaitingRoomStatusMutation,
   useUpdateApprovalPermissionMutation,
-} from "../lib/redux/features/meetings/meetingsApi";
+} from "../lib/redux/api/meetingsApi";
 import {
   LivekitBreakoutRoom,
   LivekitRoomMetadata,

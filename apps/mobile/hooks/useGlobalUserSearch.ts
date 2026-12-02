@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import debounce from "lodash/debounce";
-import { useSearchUsersQuery } from "../lib/redux/features/users/usersApi";
+import { useSearchUsersQuery } from "../lib/redux/api/usersApi";
 
 interface UseGlobalUserSearchOptions {
   q: string;

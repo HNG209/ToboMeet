@@ -11,7 +11,7 @@ import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "../../lib/toast";
-import { useEnsurePersonalMeetingMutation } from "../../lib/redux/features/meetings/meetingsApi";
+import { useEnsurePersonalMeetingMutation } from "../../lib/redux/api/meetingsApi";
 
 export default function PersonalMeetingScreen() {
   const { t } = useTranslation();

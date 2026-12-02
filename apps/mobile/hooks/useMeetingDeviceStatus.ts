@@ -1,5 +1,5 @@
 // hooks/useMeetingDeviceStatus.ts
-import { useGetActiveMeetingQuery } from "../lib/redux/features/meetings/meetingsApi";
+import { useGetActiveMeetingQuery } from "../lib/redux/api/meetingsApi";
 
 export function useMeetingDeviceStatus(
   roomId: string,

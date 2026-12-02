@@ -11,7 +11,7 @@ import {
   RoomMemberStatus,
   SessionAttendanceItem,
 } from "@tobomeet/shared/types";
-import { baseApi } from "../../api/baseApi";
+import { baseApi } from "./baseApi";
 
 interface ExchangeSessionResponse {
   meetingCode: string;

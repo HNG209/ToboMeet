@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import { DirectChatService } from "./direct-chat.service";
 import { SupabaseGuard } from "../core/guards/supabase.guard";
+import { ThrottlerGuard, Throttle } from "nestjs-advanced-rate-limiter";
 import { CreateConversationDto } from "./dto/create-conversation.dto";
 import { SendMessageDto } from "./dto/send-message.dto";
 import {
@@ -95,6 +96,8 @@ export class DirectChatController {
    * Lấy Signed Upload URL để upload tệp đính kèm trong chat
    */
   @Post("conversations/:id/upload")
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ algorithm: "token-bucket", capacity: 20, refillRate: 2 })
   async getChatUploadUrl(
     @Request() req: any,
     @Param("id") id: string,

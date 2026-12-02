@@ -18,7 +18,7 @@ import * as ImagePicker from "expo-image-picker";
 import {
   useCreateReportMutation,
   useGetReportSignedUrlMutation,
-} from "../../lib/redux/features/reports/reportsApi";
+} from "../../lib/redux/api/reportsApi";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 interface EvidenceItem {

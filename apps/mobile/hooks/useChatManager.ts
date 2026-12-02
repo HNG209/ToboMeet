@@ -10,7 +10,7 @@ import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
 import { ChatMessage } from "@tobomeet/shared/types";
 import { toast } from "../lib/toast";
-import { useGeneratePresignedUploadUrlMutation } from "../lib/redux/features/meetings/meetingsApi";
+import { useGeneratePresignedUploadUrlMutation } from "../lib/redux/api/meetingsApi";
 
 export function useChatManager({ meetingCode }: { meetingCode: string }) {
   const room = useRoomContext();

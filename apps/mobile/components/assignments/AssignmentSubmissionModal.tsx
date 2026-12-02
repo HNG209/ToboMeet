@@ -14,7 +14,7 @@ import { useTranslation } from "react-i18next";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import * as FileSystem from "expo-file-system/legacy";
-import { useCreateEvidenceSignedUrlMutation } from "../../lib/redux/api/uploadsApi";
+import { useGetReportSignedUrlMutation } from "../../lib/redux/api/reportsApi";
 import { Attachment, Submission } from "./types";
 import { useFileViewer } from "../../hooks/useFileViewer";
 import FileViewerModal from "../common/FileViewerModal";
@@ -104,7 +104,7 @@ export default function AssignmentSubmissionModal({
 }: AssignmentSubmissionModalProps) {
   const { t } = useTranslation();
   const [items, setItems] = useState<UploadItem[]>([]);
-  const [createEvidenceSignedUrl] = useCreateEvidenceSignedUrlMutation();
+  const [createEvidenceSignedUrl] = useGetReportSignedUrlMutation();
   const { selectedFile, isVisible: isFileViewerVisible, openFile, closeFile } = useFileViewer();
 
   useEffect(() => {

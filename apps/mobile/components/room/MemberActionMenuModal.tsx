@@ -7,7 +7,7 @@ import {
   useTransferRoomOwnershipMutation,
   useUpdateChannelMemberRoleMutation,
   useRemoveChannelMemberMutation,
-} from "../../lib/redux/features/rooms/roomsApi";
+} from "../../lib/redux/api/roomsApi";
 import {
   ChannelResponse,
   RoomMemberResponse,

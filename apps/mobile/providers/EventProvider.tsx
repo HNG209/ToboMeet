@@ -2,7 +2,7 @@ import React, { useEffect, createContext, useContext, useRef } from "react";
 import { socket } from "../lib/socket";
 import { AppState, AppStateStatus } from "react-native";
 import { useDispatch } from "react-redux";
-import { roomsApi } from "../lib/redux/features/rooms/roomsApi";
+import { roomsApi } from "../lib/redux/api/roomsApi";
 import { toast } from "../lib/toast";
 
 const EventContext = createContext<unknown>(null);

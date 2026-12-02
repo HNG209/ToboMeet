@@ -18,7 +18,7 @@ import { useDeviceId } from "../../hooks/useDeviceId";
 import {
   useAssignUsersToBreakoutMutation,
   useGetBreakoutCountsQuery,
-} from "../../lib/redux/features/meetings/meetingsApi";
+} from "../../lib/redux/api/meetingsApi";
 import { useMeetingSessionContext } from "./contexts/MeetingSessionContext";
 import { useRoomSettings } from "../../hooks/useRoomSettings";
 import { toast } from "../../lib/toast";

@@ -123,7 +123,26 @@ export const directChatApi = baseApi.injectEndpoints({
           }),
         );
         try {
-          await queryFulfilled;
+          const { data: savedMessage } = await queryFulfilled;
+          // Đồng bộ tin nhắn vừa gửi vào RTK Query cache của getMessages để khi chuyển trang quay lại không bị mất
+          dispatch(
+            directChatApi.util.updateQueryData(
+              "getMessages",
+              { conversationId, limit: 30 },
+              (draft) => {
+                if (!draft?.messages) return;
+                const savedId = savedMessage.id || (savedMessage as any)._id;
+                const exists = draft.messages.some(
+                  (m) =>
+                    (m.id && m.id === savedId) ||
+                    ((m as any)._id && (m as any)._id === savedId),
+                );
+                if (!exists) {
+                  draft.messages.push(savedMessage);
+                }
+              },
+            ),
+          );
         } catch {
           patchList.undo();
           patchSingle.undo();

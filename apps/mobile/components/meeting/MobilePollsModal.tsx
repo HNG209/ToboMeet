@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
 import { useLocalParticipant } from "@livekit/react-native";
 import { toast } from "../../lib/toast";
-import { useGetMeQuery } from "../../lib/redux/features/users/usersApi";
+import { useGetMeQuery } from "../../lib/redux/api/usersApi";
 import {
   useVotePollMutation,
   useClosePollMutation,

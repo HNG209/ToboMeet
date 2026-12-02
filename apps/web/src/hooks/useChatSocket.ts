@@ -118,6 +118,25 @@ export function useChatSocket({
       if (msg.conversationId === conversationIdRef.current) {
         onNewMessageRef.current?.(msg);
       }
+      // Đồng bộ tin nhắn mới vào RTK Query cache của getMessages (tránh mất tin khi chuyển trang quay lại)
+      dispatchRef.current(
+        directChatApi.util.updateQueryData(
+          "getMessages",
+          { conversationId: msg.conversationId, limit: 30 },
+          (draft) => {
+            if (!draft?.messages) return;
+            const msgId = msg.id || (msg as any)._id;
+            const exists = draft.messages.some(
+              (m) =>
+                (m.id && m.id === msgId) ||
+                ((m as any)._id && (m as any)._id === msgId),
+            );
+            if (!exists) {
+              draft.messages.push(msg);
+            }
+          },
+        ),
+      );
       // Cập nhật danh sách conversation ngoài sidebar trực tiếp vào cache RTK Query (0 network request)
       dispatchRef.current(
         directChatApi.util.updateQueryData("getConversations", undefined, (draft) => {
@@ -186,6 +205,23 @@ export function useChatSocket({
     }) => {
       console.log("[ChatSocket] Received chat:reaction_updated:", data);
       onReactionUpdatedRef.current?.(data);
+      const activeConvId = conversationIdRef.current;
+      if (activeConvId) {
+        dispatchRef.current(
+          directChatApi.util.updateQueryData(
+            "getMessages",
+            { conversationId: activeConvId, limit: 30 },
+            (draft) => {
+              const target = draft?.messages?.find(
+                (m) => m.id === data.messageId || (m as any)._id === data.messageId,
+              );
+              if (target) {
+                target.reactions = data.reactions;
+              }
+            },
+          ),
+        );
+      }
     };
 
     const handleMessageDeleted = (data: {
@@ -198,6 +234,23 @@ export function useChatSocket({
       if (data.conversationId === conversationIdRef.current) {
         onMessageDeletedRef.current?.(data);
       }
+      dispatchRef.current(
+        directChatApi.util.updateQueryData(
+          "getMessages",
+          { conversationId: data.conversationId, limit: 30 },
+          (draft) => {
+            const target = draft?.messages?.find(
+              (m) => m.id === data.messageId || (m as any)._id === data.messageId,
+            );
+            if (target) {
+              target.deletedAt = new Date().toISOString();
+              target.content = "";
+              target.attachments = [];
+              target.isPinned = false;
+            }
+          },
+        ),
+      );
     };
 
     const handleMessagePinned = (data: {
@@ -209,6 +262,22 @@ export function useChatSocket({
       if (data.conversationId === conversationIdRef.current) {
         onMessagePinnedRef.current?.(data);
       }
+      dispatchRef.current(
+        directChatApi.util.updateQueryData(
+          "getMessages",
+          { conversationId: data.conversationId, limit: 30 },
+          (draft) => {
+            const target = draft?.messages?.find(
+              (m) => m.id === data.message.id || (m as any)._id === data.message.id,
+            );
+            if (target) {
+              target.isPinned = true;
+              target.pinnedBy = data.message.pinnedBy;
+              target.pinnedAt = data.message.pinnedAt;
+            }
+          },
+        ),
+      );
       // Cập nhật tag cache RTK Query
       dispatchRef.current(
         directChatApi.util.invalidateTags([
@@ -227,6 +296,22 @@ export function useChatSocket({
       if (data.conversationId === conversationIdRef.current) {
         onMessageUnpinnedRef.current?.(data);
       }
+      dispatchRef.current(
+        directChatApi.util.updateQueryData(
+          "getMessages",
+          { conversationId: data.conversationId, limit: 30 },
+          (draft) => {
+            const target = draft?.messages?.find(
+              (m) => m.id === data.messageId || (m as any)._id === data.messageId,
+            );
+            if (target) {
+              target.isPinned = false;
+              target.pinnedBy = undefined;
+              target.pinnedAt = undefined;
+            }
+          },
+        ),
+      );
       // Cập nhật tag cache RTK Query
       dispatchRef.current(
         directChatApi.util.invalidateTags([

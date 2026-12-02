@@ -18,10 +18,9 @@ import { createClient } from "@supabase/supabase-js";
 import { AppGateway } from "../core/gateways/app.gateway";
 import { createHash, randomUUID } from "crypto";
 import * as path from "path";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { PageResponse, UserResponse } from "@tobomeet/shared/types";
 import { SupabaseGuard } from "../core/guards/supabase.guard";
+import { R2StorageService } from "../r2-storage/r2-storage.service";
 
 export interface MappedSession {
   id: string;
@@ -155,6 +154,7 @@ export class UsersService {
     private configService: ConfigService,
     @Inject(forwardRef(() => AppGateway))
     private readonly appGateway: AppGateway,
+    private readonly r2StorageService: R2StorageService,
   ) {
     this.supabaseUrl = this.configService.get<string>("SUPABASE_URL");
     this.supabaseServiceKey = this.configService.get<string>(
@@ -1319,18 +1319,6 @@ export class UsersService {
     }
   }
 
-  private getR2Client(): S3Client {
-    return new S3Client({
-      region: "auto",
-      endpoint: process.env.R2_ENDPOINT_URL,
-      credentials: {
-        accessKeyId: process.env.R2_ACCESS_KEY_ID || "",
-        secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || "",
-      },
-      forcePathStyle: true,
-    });
-  }
-
   /**
    * Tạo presigned URL tải ảnh avatar lên Cloudflare R2
    */
@@ -1339,7 +1327,6 @@ export class UsersService {
     fileName: string,
     contentType: string,
   ): Promise<{ signedUrl: string; publicUrl: string; key: string }> {
-    const bucketName = process.env.R2_BUCKET_NAME || "tobomeet-recordings";
     const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
     if (!allowedTypes.includes(contentType)) {
       throw new BadRequestException(
@@ -1350,24 +1337,10 @@ export class UsersService {
     const ext = fileName ? path.extname(fileName).toLowerCase() || ".jpg" : ".jpg";
     const uniqueKey = `avatars/${userId}/${randomUUID()}-${Date.now()}${ext}`;
 
-    const s3 = this.getR2Client();
-    const command = new PutObjectCommand({
-      Bucket: bucketName,
-      Key: uniqueKey,
-      ContentType: contentType,
+    return this.r2StorageService.createPresignedUploadUrl(uniqueKey, {
+      contentType,
+      expiresIn: 3600,
     });
-
-    const signedUrl = await getSignedUrl(s3, command, { expiresIn: 3600 });
-    const r2PublicUrl = (process.env.R2_PUBLIC_URL || "").replace(/\/$/, "");
-    const publicUrl = r2PublicUrl
-      ? `${r2PublicUrl}/${uniqueKey}`
-      : `${process.env.R2_ENDPOINT_URL}/${bucketName}/${uniqueKey}`;
-
-    return {
-      signedUrl,
-      publicUrl,
-      key: uniqueKey,
-    };
   }
 
   /**

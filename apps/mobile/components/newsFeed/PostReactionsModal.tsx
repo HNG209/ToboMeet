@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import {
   useGetPostReactionsQuery,
   PostReactionUserDto,
-} from "../../lib/redux/features/newsFeed/newsFeedApi";
+} from "../../lib/redux/api/newsFeedApi";
 import { REACTION_ICONS } from "./ReactionPicker";
 
 interface PostReactionsModalProps {

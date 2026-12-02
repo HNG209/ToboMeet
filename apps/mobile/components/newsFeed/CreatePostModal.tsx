@@ -21,7 +21,7 @@ import {
   useGetSignedUploadUrlMutation,
   AttachmentDto,
   PostDto,
-} from "../../lib/redux/features/newsFeed/newsFeedApi";
+} from "../../lib/redux/api/newsFeedApi";
 
 interface CreatePostModalProps {
   visible: boolean;

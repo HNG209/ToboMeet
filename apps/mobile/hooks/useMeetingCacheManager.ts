@@ -1,6 +1,6 @@
 import { useDispatch } from "react-redux";
 import { useDeviceId } from "./useDeviceId";
-import { meetingsApi } from "../lib/redux/features/meetings/meetingsApi";
+import { meetingsApi } from "../lib/redux/api/meetingsApi";
 import { AppDispatch } from "../lib/redux/store";
 
 export function useMeetingCacheManager() {

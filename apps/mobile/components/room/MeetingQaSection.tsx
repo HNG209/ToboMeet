@@ -11,7 +11,7 @@ import { Feather } from "@expo/vector-icons";
 import {
   useAskSessionQaMutation,
   useGetSessionQaSuggestionsQuery,
-} from "../../lib/redux/features/meetings/meetingsApi";
+} from "../../lib/redux/api/meetingsApi";
 import { MeetingCitation } from "@tobomeet/shared/types";
 import { toast } from "../../lib/toast";
 

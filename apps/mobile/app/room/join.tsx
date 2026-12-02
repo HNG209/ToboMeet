@@ -11,7 +11,7 @@ import {
   useCheckMemberByCodeQuery,
   useGetRoomByCodeQuery,
   useJoinRoomMutation,
-} from "../../lib/redux/features/rooms/roomsApi";
+} from "../../lib/redux/api/roomsApi";
 import { toast } from "../../lib/toast";
 
 export default function JoinScreen() {

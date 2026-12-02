@@ -14,11 +14,11 @@ import {
   useMuteParticipantMutation,
   useApproveParticipantMutation,
   useRenameParticipantMutation,
-} from "../lib/redux/features/meetings/meetingsApi";
+} from "../lib/redux/api/meetingsApi";
 import {
   useTransferRoomOwnershipMutation,
   useUpdateChannelMemberRoleMutation,
-} from "../lib/redux/features/rooms/roomsApi";
+} from "../lib/redux/api/roomsApi";
 import { useTranslation } from "react-i18next";
 import { useMeetingSessionContext } from "../components/meeting/contexts/MeetingSessionContext";
 import { isAgentParticipant } from "../utils/participant";

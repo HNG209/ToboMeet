@@ -17,15 +17,13 @@ import {
   DirectMessageDocument,
 } from "./schemas/direct-message.schema";
 import { User, UserDocument } from "../users/schemas/user.schema";
-import { SupabaseService } from "../supabase/supabase.service";
+import { R2StorageService } from "../r2-storage/r2-storage.service";
 import { SendMessageDto } from "./dto/send-message.dto";
 import { GetChatUploadUrlDto } from "./dto/chat-actions.dto";
 import { AppGateway } from "../core/gateways/app.gateway";
 
 @Injectable()
 export class DirectChatService {
-  private readonly verifiedBuckets = new Set<string>();
-
   constructor(
     @InjectModel(DirectConversation.name)
     private conversationModel: Model<DirectConversationDocument>,
@@ -33,37 +31,9 @@ export class DirectChatService {
     private messageModel: Model<DirectMessageDocument>,
     @InjectModel(User.name)
     private userModel: Model<UserDocument>,
-    private supabaseService: SupabaseService,
+    private r2StorageService: R2StorageService,
     private appGateway: AppGateway,
   ) {}
-
-  private async ensureBucketExists(bucketName: string) {
-    if (this.verifiedBuckets.has(bucketName)) {
-      return;
-    }
-    try {
-      const { data: buckets, error: listError } =
-        await this.supabaseService.admin.storage.listBuckets();
-      if (listError) {
-        throw listError;
-      }
-
-      const exists = buckets?.some((b) => b.name === bucketName);
-      if (!exists) {
-        const { error: createError } =
-          await this.supabaseService.admin.storage.createBucket(bucketName, {
-            public: true,
-            fileSizeLimit: 50 * 1024 * 1024, // 50MB cho video
-          });
-        if (createError) {
-          throw createError;
-        }
-      }
-      this.verifiedBuckets.add(bucketName);
-    } catch (err) {
-      console.error(`Failed to ensure chat bucket "${bucketName}" exists:`, err);
-    }
-  }
 
   /**
    * Tạo mới hoặc lấy cuộc trò chuyện 1-1 giữa 2 người dùng
@@ -948,9 +918,6 @@ export class DirectChatService {
       throw new ForbiddenException("Bạn không thuộc cuộc trò chuyện này");
     }
 
-    const bucketName = "chat-attachments";
-    await this.ensureBucketExists(bucketName);
-
     // Giới hạn dung lượng: Video <= 50MB, File/Image <= 10MB
     const isVideo = dto.mimeType?.startsWith("video/") || false;
     const maxLimit = isVideo ? 50 * 1024 * 1024 : 10 * 1024 * 1024;
@@ -962,19 +929,19 @@ export class DirectChatService {
 
     const ext = path.extname(dto.fileName).toLowerCase() || "";
     const uniqueName = `${Date.now()}-${crypto.randomUUID()}${ext}`;
-    const filePath = `conversations/${conversationId}/${uniqueName}`;
+    const filePath = `chat-attachments/conversations/${conversationId}/${uniqueName}`;
 
-    const { data, error } = await this.supabaseService.admin.storage
-      .from(bucketName)
-      .createSignedUploadUrl(filePath);
-
-    if (error) {
-      throw new BadRequestException(`Không thể tạo signed upload URL: ${error.message}`);
+    let signedUrl: string;
+    let publicUrl: string;
+    try {
+      const result = await this.r2StorageService.createPresignedUploadUrl(filePath);
+      signedUrl = result.signedUrl;
+      publicUrl = result.publicUrl;
+    } catch (error: any) {
+      throw new BadRequestException(
+        `Không thể tạo signed upload URL: ${error?.message || "Unknown error"}`,
+      );
     }
-
-    const { data: publicUrlData } = this.supabaseService.admin.storage
-      .from(bucketName)
-      .getPublicUrl(filePath);
 
     let fileType: "image" | "video" | "file" = "file";
     if (dto.mimeType?.startsWith("image/")) {
@@ -984,8 +951,8 @@ export class DirectChatService {
     }
 
     return {
-      signedUrl: data.signedUrl,
-      url: publicUrlData.publicUrl,
+      signedUrl,
+      url: publicUrl,
       fileName: dto.fileName,
       fileType,
       fileSize: dto.fileSize,

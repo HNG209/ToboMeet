@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { useTranslation } from "react-i18next";
 import { Feather } from "@expo/vector-icons";
-import { useRenameChannelMutation } from "../../lib/redux/features/rooms/roomsApi";
+import { useRenameChannelMutation } from "../../lib/redux/api/roomsApi";
 import { toast } from "../../lib/toast";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 

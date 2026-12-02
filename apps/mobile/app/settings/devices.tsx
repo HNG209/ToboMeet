@@ -16,7 +16,7 @@ import {
   useRevokeSessionMutation,
   useRevokeOtherSessionsMutation,
   UserSession,
-} from "../../lib/redux/features/users/usersApi";
+} from "../../lib/redux/api/usersApi";
 import { supabase } from "../../lib/supabase";
 import { router } from "expo-router";
 import { toast } from "../../lib/toast";

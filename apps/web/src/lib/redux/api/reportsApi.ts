@@ -17,6 +17,12 @@ export interface CreateReportDto {
   evidences?: EvidenceDto[];
 }
 
+export interface ReportEvidenceSignedUrlResponse {
+  signedUrl: string;
+  url: string;
+  fileName: string;
+}
+
 export const reportsApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
     createReport: builder.mutation<void, CreateReportDto>({
@@ -26,8 +32,21 @@ export const reportsApi = baseApi.injectEndpoints({
         data: body,
       }),
     }),
+    getReportEvidenceSignedUrl: builder.mutation<
+      ReportEvidenceSignedUrlResponse,
+      { fileName: string; mimeType?: string }
+    >({
+      query: (body) => ({
+        url: "/reports/evidence/signed-url",
+        method: "POST",
+        data: body,
+      }),
+    }),
   }),
   overrideExisting: true,
 });
 
-export const { useCreateReportMutation } = reportsApi;
+export const {
+  useCreateReportMutation,
+  useGetReportEvidenceSignedUrlMutation,
+} = reportsApi;

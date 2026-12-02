@@ -18,7 +18,7 @@ import * as ImagePicker from "expo-image-picker";
 import {
   useCreateRoomReportMutation,
   useGetReportSignedUrlMutation,
-} from "../../lib/redux/features/reports/reportsApi";
+} from "../../lib/redux/api/reportsApi";
 
 interface EvidenceItem {
   url: string;

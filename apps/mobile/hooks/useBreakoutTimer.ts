@@ -1,6 +1,6 @@
 // hooks/useBreakoutTimer.ts
 import { useState, useEffect, useRef } from "react";
-import { useGetBreakoutCountsQuery } from "../lib/redux/features/meetings/meetingsApi";
+import { useGetBreakoutCountsQuery } from "../lib/redux/api/meetingsApi";
 
 interface UseBreakoutTimerProps {
   startedAt: number;

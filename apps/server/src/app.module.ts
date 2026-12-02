@@ -10,8 +10,8 @@ import { CalendarModule } from "./calendar/calendar.module";
 import { WebhooksModule } from "./webhooks/webhooks.module";
 import { AdminModule } from "./admin/admin.module";
 import { SupabaseModule } from "./supabase/supabase.module";
+import { R2StorageModule } from "./r2-storage/r2-storage.module";
 import { ReportsModule } from "./reports/reports.module";
-import { UploadsModule } from "./uploads/uploads.module";
 import { NewsFeedModule } from "./news-feed/news-feed.module";
 import { ChannelFilesModule } from "./channel-files/channel-files.module";
 import { AssignmentsModule } from "./assignments/assignments.module";
@@ -104,8 +104,8 @@ import { AuthModule } from "./auth/auth.module";
     WebhooksModule,
     AdminModule,
     SupabaseModule,
+    R2StorageModule,
     ReportsModule,
-    UploadsModule,
     NewsFeedModule,
     ChannelFilesModule,
     AssignmentsModule,

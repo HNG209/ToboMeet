@@ -16,7 +16,7 @@ import { Feather } from "@expo/vector-icons";
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import { useTranslation } from "react-i18next";
 import { useRouter } from "expo-router";
-import { useCanStartMeetingQuery } from "../../lib/redux/features/meetings/meetingsApi";
+import { useCanStartMeetingQuery } from "../../lib/redux/api/meetingsApi";
 import { toast } from "../../lib/toast";
 
 interface MobileMeetingLobbyProps {

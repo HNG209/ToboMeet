@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useNotificationCacheManager } from "./useNotificationCacheManager";
-import { useGetNotificationsQuery } from "../lib/redux/features/notifications/notificationsApi";
+import { useGetNotificationsQuery } from "../lib/redux/api/notificationsApi";
 import { socket } from "../lib/socket";
 
 interface UseNotificationsOptions {
