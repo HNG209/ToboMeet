@@ -1,4 +1,5 @@
 import { baseApi } from "./baseApi";
+import { notificationsApi } from "./notificationsApi";
 import { CalendarEvent } from "@/components/calendar/types";
 import { generateOccurrencesForRange } from "@/hooks/useCalendarCacheManager";
 
@@ -292,7 +293,42 @@ export const calendarApi = baseApi.injectEndpoints({
         method: "PATCH",
         data: { status },
       }),
-      invalidatesTags: ["CalendarEvent", "CalendarRsvp"],
+      invalidatesTags: ["CalendarEvent", "CalendarRsvp", "Notification"],
+      async onQueryStarted({ eventId, status }, { dispatch, getState, queryFulfilled }) {
+        try {
+          await queryFulfilled;
+          const state = getState() as any;
+          const queries = state.api?.queries || {};
+
+          Object.values(queries).forEach((q: any) => {
+            if (q?.endpointName === "getNotifications" && q?.originalArgs) {
+              dispatch(
+                notificationsApi.util.updateQueryData(
+                  "getNotifications",
+                  q.originalArgs,
+                  (draft) => {
+                    draft.items.forEach((item) => {
+                      if (
+                        item.type === "CALENDAR_INVITE" &&
+                        (item.referenceId === eventId ||
+                          item.metadata?.eventId === eventId)
+                      ) {
+                        item.metadata = {
+                          ...(item.metadata || {}),
+                          rsvpStatus: status,
+                        };
+                        item.isRead = true;
+                      }
+                    });
+                  },
+                ),
+              );
+            }
+          });
+        } catch {
+          // ignore error
+        }
+      },
     }),
 
     inviteCalendarMembers: builder.mutation<

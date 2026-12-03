@@ -194,15 +194,7 @@ export class CalendarService {
           eventId: event._id.toString(),
           title: event.title,
           startDate: event.startDate.toISOString(),
-          endDate: event.endDate.toISOString(),
-          inviterId: userId,
           inviterName: hostDisplayName,
-          inviterAvatarUrl: hostAvatarUrl,
-          meetingCode: event.meetingCode,
-          location: event.location,
-          description: event.description,
-          roomType: event.roomType,
-          eventData: eventWithHost,
         },
       });
     }
@@ -1161,8 +1153,8 @@ export class CalendarService {
       throw new AppException(ErrorCode.CALENDAR_EVENT_NOT_FOUND);
     }
 
-    // Phát event qua NotificationService để cập nhật trạng thái thông báo
-    this.eventEmitter.emit("notification.calendar_rsvp", {
+    // Đợi NotificationService cập nhật trạng thái thông báo xong trước khi trả response để tránh race condition khi FE refetch
+    await this.eventEmitter.emitAsync("notification.calendar_rsvp", {
       userId,
       eventId,
       status,
@@ -1287,7 +1279,10 @@ export class CalendarService {
     const trimmedQuery = queryText.trim();
 
     const query: Record<string, unknown> = {
-      $or: [{ title: { $regex: trimmedQuery, $options: "i" } }],
+      $and: [
+        { $or: [{ hostId: userId }, { acceptedUserIds: userId }] },
+        { title: { $regex: trimmedQuery, $options: "i" } },
+      ],
     };
 
     const events = await this.calendarEventModel
@@ -1401,22 +1396,16 @@ export class CalendarService {
         eventId: event._id.toString(),
         title: event.title,
         startDate: event.startDate.toISOString(),
-        endDate: event.endDate.toISOString(),
-        inviterId: userId,
         inviterName: hostDisplayName,
-        inviterAvatarUrl: hostUser?.avatarUrl || "",
-        meetingCode: event.meetingCode,
-        location: event.location,
-        description: event.description,
-        roomType: event.roomType,
       },
     });
 
+    // Chỉ gửi realtime cập nhật lịch cho host và những người đã chấp nhận
+    // KHÔNG gửi calendar_event_updated cho newInviteeIds vì họ chưa đồng ý lời mời
     const targetUserIds = Array.from(
       new Set([
         event.hostId,
         ...(updatedEvent.acceptedUserIds || []),
-        ...newInviteeIds,
       ]),
     ).filter(Boolean);
 
@@ -1521,11 +1510,10 @@ export class CalendarService {
       new Set([
         event.hostId,
         ...(updatedEvent.acceptedUserIds || []),
-        userId,
       ]),
     ).filter(Boolean);
 
-    // Phát socket cập nhật sự kiện cho các client liên quan
+    // Phát socket cập nhật sự kiện cho host và các thành viên còn lại
     for (const uid of targetUserIds) {
       this.appGateway.server
         .to(`user_${uid}`)
@@ -1535,6 +1523,14 @@ export class CalendarService {
           event: updatedEvent,
         });
     }
+
+    // Xóa sự kiện khỏi lịch trên các thiết bị khác của người vừa rời đi
+    this.appGateway.server
+      .to(`user_${userId}`)
+      .emit("calendar_event_deleted", {
+        eventId,
+        deleteType: "all",
+      });
 
     return { success: true, message: "Left calendar event successfully" };
   }

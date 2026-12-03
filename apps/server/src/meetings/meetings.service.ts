@@ -144,7 +144,9 @@ export class MeetingsService {
           Boolean(p.isAgent)
         );
       };
-      humanParticipantsCount = participants.filter((p) => !isAgentParticipant(p)).length;
+      humanParticipantsCount = participants.filter(
+        (p) => !isAgentParticipant(p) && !this.isWaitingParticipant(p),
+      ).length;
       const hasAgent = participants.some((p) => isAgentParticipant(p));
 
       // Nếu tất cả người dùng đã thoát nhưng Agent vẫn còn trong phòng
@@ -178,9 +180,9 @@ export class MeetingsService {
     const existingOngoingSession =
       !livekitRoom && (isReturningFromBreakout || hasActiveBreakout)
         ? await this.sessionModel.findOne({
-            meetingCode: meeting.meetingCode,
-            status: "ongoing",
-          })
+          meetingCode: meeting.meetingCode,
+          status: "ongoing",
+        })
         : null;
 
     const isRestoringMainRoomForBreakout = Boolean(existingOngoingSession);
@@ -200,12 +202,19 @@ export class MeetingsService {
     }
 
     // Chặn user đang join ở thiết bị khác và kiểm tra phòng họp đã đầy
+    let isSwitchingFromJoined = false;
     if (livekitRoom && this.livekitRoomService && participants.length > 0) {
       try {
-        const isAlreadyInThisRoom = participants.some((p) => p.identity === userId);
+        const existingParticipant = participants.find((p) => p.identity === userId);
+        const isAlreadyInThisRoom = Boolean(existingParticipant);
 
         if (isAlreadyInThisRoom && !forceSwitch) {
           throw new AppException(ErrorCode.ALREADY_IN_MEETING);
+        }
+
+        // Nếu người dùng đang chuyển thiết bị từ trạng thái đã vào phòng (không phải đang chờ duyệt) -> bỏ qua phòng chờ
+        if (isAlreadyInThisRoom && forceSwitch && !this.isWaitingParticipant(existingParticipant)) {
+          isSwitchingFromJoined = true;
         }
 
         // Lọc người tham gia thực tế (loại trừ STT agent bot)
@@ -377,16 +386,17 @@ export class MeetingsService {
     // Xác định role & quyền
     const { role, hasAdminPowers } = await this.resolveParticipantRole(meeting, userId);
 
-    // Waiting room logic
+    // Waiting room logic (bỏ qua phòng chờ nếu được chỉ định hoặc đang chuyển thiết bị từ trạng thái đã vào phòng)
+    const shouldSkipWaitingRoom = skipWaitingRoom || isSwitchingFromJoined;
     let isWaitingRoomEnabled = false;
-    if (livekitRoom?.metadata && !skipWaitingRoom) {
+    if (livekitRoom?.metadata && !shouldSkipWaitingRoom) {
       try {
         const meta = JSON.parse(livekitRoom.metadata);
         isWaitingRoomEnabled = meta.isWaitingRoomEnabled === true;
       } catch { }
     }
 
-    const isWaiting = !skipWaitingRoom && isWaitingRoomEnabled && !hasAdminPowers;
+    const isWaiting = !shouldSkipWaitingRoom && isWaitingRoomEnabled && !hasAdminPowers;
     const participantStatus = isWaiting ? "waiting" : "joined";
 
     let isRoomE2EE = Boolean(isE2EE);
@@ -394,7 +404,7 @@ export class MeetingsService {
       try {
         const parsed = JSON.parse(livekitRoom.metadata);
         if (parsed.isE2EE) isRoomE2EE = true;
-      } catch {}
+      } catch { }
     }
 
     const at = new AccessToken(apiKey, apiSecret, {
@@ -1114,9 +1124,6 @@ export class MeetingsService {
     }
   }
 
-
-
-
   /**
    * Kiểm tra xem một người dùng có phải là thành viên chính thức của phòng hay không
    * (Dựa vào mã cuộc họp meetingCode)
@@ -1417,20 +1424,21 @@ export class MeetingsService {
       const participants =
         await this.livekitRoomService.listParticipants(meetingCode);
 
-      const humanParticipants = participants.filter((p) => {
+      // Chỉ tính những người đã thực sự vào phòng (loại trừ bot/agent và người đang ở phòng chờ)
+      const activeHumanParticipants = participants.filter((p) => {
         const id = p.identity || "";
         const name = p.name || "";
-        return (
+        const isHuman =
           !id.startsWith("EG_") &&
           !id.startsWith("agent-") &&
           !id.includes(this.STT_AGENT_NAME) &&
           !name.includes(this.STT_AGENT_NAME) &&
           (p as any).kind !== 2 &&
-          !(p as any).isAgent
-        );
+          !(p as any).isAgent;
+        return isHuman && !this.isWaitingParticipant(p);
       });
 
-      if (humanParticipants.length === 0) {
+      if (activeHumanParticipants.length === 0) {
         // Kiểm tra lại lần nữa trước khi kết thúc phòng (tránh race condition khi vừa bấm start breakout)
         if (await this.hasActiveBreakoutRooms(meetingCode)) {
           return;
@@ -1625,7 +1633,20 @@ export class MeetingsService {
   }
 
   /**
-   * Đếm số lượng người dùng thực tế trong phòng (loại trừ các agent bot/egress)
+   * Kiểm tra xem participant có đang ở trạng thái phòng chờ (waiting room) hay không
+   */
+  private isWaitingParticipant(p: any): boolean {
+    if (!p?.metadata) return false;
+    try {
+      const meta = JSON.parse(p.metadata);
+      return meta?.status === "waiting";
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Đếm số lượng người dùng thực tế đã vào phòng (loại trừ agent bot/egress và người đang ở phòng chờ)
    */
   async getHumanParticipantsCount(meetingCode: string): Promise<number> {
     if (!this.livekitRoomService) return 0;
@@ -1634,14 +1655,14 @@ export class MeetingsService {
       const humanParticipants = participants.filter((p) => {
         const id = p.identity || '';
         const name = p.name || '';
-        return (
+        const isHuman =
           !id.startsWith('EG_') &&
           !id.startsWith('agent-') &&
           !id.includes(this.STT_AGENT_NAME) &&
           !name.includes(this.STT_AGENT_NAME) &&
           (p as any).kind !== 2 &&
-          !(p as any).isAgent
-        );
+          !(p as any).isAgent;
+        return isHuman && !this.isWaitingParticipant(p);
       });
       return humanParticipants.length;
     } catch {

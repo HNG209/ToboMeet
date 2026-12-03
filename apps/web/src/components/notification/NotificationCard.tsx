@@ -20,7 +20,7 @@ import { useRouter } from "next/navigation";
 import { useLazyExchangeSessionQuery } from "@/lib/redux/api/meetingsApi";
 import { useUpdateCalendarRsvpMutation } from "@/lib/redux/api/calendarApi";
 import { toast } from "sonner";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useTranslations, useLocale } from "next-intl";
 
 interface NotificationCardProps {
@@ -44,6 +44,12 @@ export default function NotificationCard({
   const [rsvpStatus, setRsvpStatus] = useState<string | null>(
     notification.metadata?.rsvpStatus || null,
   );
+
+  useEffect(() => {
+    if (notification.metadata?.rsvpStatus) {
+      setRsvpStatus(notification.metadata.rsvpStatus);
+    }
+  }, [notification.metadata?.rsvpStatus]);
 
   const formatTimeAgo = (dateString: string) => {
     const now = new Date();
@@ -121,7 +127,6 @@ export default function NotificationCard({
           eventId: metadata?.eventId || notification.referenceId,
           isCalendarInvite: true,
           startDate: metadata?.startDate,
-          endDate: metadata?.endDate,
         };
       case "CALENDAR_START":
         return {

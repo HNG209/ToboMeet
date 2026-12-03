@@ -1,6 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useDispatch } from "react-redux";
 import { useNotificationCacheManager } from "./useNotificationCacheManager";
-import { useGetNotificationsQuery } from "../lib/redux/api/notificationsApi";
+import {
+  notificationsApi,
+  useGetNotificationsQuery,
+} from "../lib/redux/api/notificationsApi";
+import { AppDispatch } from "../lib/redux/store";
 import { socket } from "../lib/socket";
 
 interface UseNotificationsOptions {
@@ -17,6 +22,7 @@ export function useNotifications({
   isRead,
   skip,
 }: UseNotificationsOptions = {}) {
+  const dispatch = useDispatch<AppDispatch>();
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const { markNotificationsAsReadInCache } = useNotificationCacheManager();
 
@@ -73,11 +79,20 @@ export function useNotifications({
     }
   }, [data?.hasNext, data?.nextCursor, isFetching]);
 
-  // Hàm làm mới danh sách (Pull to refresh)
-  const refresh = useCallback(() => {
+  // Hàm làm mới danh sách (Pull to refresh) — luôn fetch từ trang đầu (cursor: undefined)
+  const refresh = useCallback(async () => {
     setCursor(undefined);
-    queryResult.refetch();
-  }, [queryResult]);
+    try {
+      await dispatch(
+        notificationsApi.endpoints.getNotifications.initiate(
+          { cursor: undefined, limit, type, isRead },
+          { forceRefetch: true },
+        ),
+      ).unwrap();
+    } catch {
+      // ignore refresh error
+    }
+  }, [dispatch, limit, type, isRead]);
 
   return {
     ...queryResult, // Trả về tất cả các cờ như isLoading, isFetching, isError,...

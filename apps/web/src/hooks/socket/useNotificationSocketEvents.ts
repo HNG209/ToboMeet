@@ -123,7 +123,6 @@ export function useNotificationSocketEvents() {
 
       sortedNotifications.forEach((notif, index) => {
         const roomId = notif.metadata?.roomId;
-        const isCurrentlyInRoom = currentPath.includes(`/room/${roomId}`);
         const canPopup = notif.canPopup;
 
         // Bỏ qua những thông báo không cho popup
@@ -212,9 +211,9 @@ export function useNotificationSocketEvents() {
                 description: t("toast.event_start_desc", { title }),
                 action: meetingCode
                   ? {
-                      label: t("actions.join"),
-                      onClick: () => router.push(`/meeting/${meetingCode}`),
-                    }
+                    label: t("actions.join"),
+                    onClick: () => router.push(`/meeting/${meetingCode}`),
+                  }
                   : undefined,
                 duration: 15000,
               });
@@ -261,16 +260,16 @@ export function useNotificationSocketEvents() {
                 action:
                   postRoomId && channelId
                     ? {
-                        label: t("actions.view_channel"),
-                        onClick: () => {
-                          router.push(`/room/${postRoomId}?channel=${channelId}`);
-                          window.dispatchEvent(
-                            new CustomEvent("navigate-to-channel", {
-                              detail: { channelId, channelName },
-                            }),
-                          );
-                        },
-                      }
+                      label: t("actions.view_channel"),
+                      onClick: () => {
+                        router.push(`/room/${postRoomId}?channel=${channelId}`);
+                        window.dispatchEvent(
+                          new CustomEvent("navigate-to-channel", {
+                            detail: { channelId, channelName },
+                          }),
+                        );
+                      },
+                    }
                     : undefined,
                 duration: 8000,
               });
@@ -296,25 +295,25 @@ export function useNotificationSocketEvents() {
                 action:
                   assignRoomId && channelId
                     ? {
-                        label: t("actions.view_channel"),
-                        onClick: () => {
-                          router.push(
-                            `/room/${assignRoomId}?channel=${channelId}`,
-                          );
+                      label: t("actions.view_channel"),
+                      onClick: () => {
+                        router.push(
+                          `/room/${assignRoomId}?channel=${channelId}`,
+                        );
+                        window.dispatchEvent(
+                          new CustomEvent("navigate-to-channel", {
+                            detail: { channelId, channelName },
+                          }),
+                        );
+                        if (assignmentId) {
                           window.dispatchEvent(
-                            new CustomEvent("navigate-to-channel", {
-                              detail: { channelId, channelName },
+                            new CustomEvent("navigate-to-assignment", {
+                              detail: { assignmentId },
                             }),
                           );
-                          if (assignmentId) {
-                            window.dispatchEvent(
-                              new CustomEvent("navigate-to-assignment", {
-                                detail: { assignmentId },
-                              }),
-                            );
-                          }
-                        },
-                      }
+                        }
+                      },
+                    }
                     : undefined,
                 duration: 8000,
               });
@@ -339,18 +338,18 @@ export function useNotificationSocketEvents() {
                 action:
                   eventRoomId && channelId
                     ? {
-                        label: t("actions.view_channel"),
-                        onClick: () => {
-                          router.push(
-                            `/room/${eventRoomId}?channel=${channelId}`,
-                          );
-                          window.dispatchEvent(
-                            new CustomEvent("navigate-to-channel", {
-                              detail: { channelId, channelName },
-                            }),
-                          );
-                        },
-                      }
+                      label: t("actions.view_channel"),
+                      onClick: () => {
+                        router.push(
+                          `/room/${eventRoomId}?channel=${channelId}`,
+                        );
+                        window.dispatchEvent(
+                          new CustomEvent("navigate-to-channel", {
+                            detail: { channelId, channelName },
+                          }),
+                        );
+                      },
+                    }
                     : undefined,
                 duration: 8000,
               });

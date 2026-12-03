@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -134,6 +134,12 @@ function NotificationCard({
     notification.metadata?.rsvpStatus || null,
   );
 
+  useEffect(() => {
+    if (notification.metadata?.rsvpStatus) {
+      setRsvpStatus(notification.metadata.rsvpStatus);
+    }
+  }, [notification.metadata?.rsvpStatus]);
+
   const getNotificationDetails = (type: string, metadata: any) => {
     switch (type) {
       case "KICKED":
@@ -195,7 +201,6 @@ function NotificationCard({
           eventId: metadata?.eventId || notification.referenceId,
           isCalendarInvite: true,
           startDate: metadata?.startDate,
-          endDate: metadata?.endDate,
         };
       case "CALENDAR_START":
         return {

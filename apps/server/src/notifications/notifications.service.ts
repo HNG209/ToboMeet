@@ -296,11 +296,22 @@ export class NotificationsService {
     try {
       if (!payload.userIds?.length) return;
 
+      const eventId =
+        payload.referenceId || (payload.metadata?.eventId as string) || "";
+
+      // Chỉ lưu các trường tối giản cần thiết để hiển thị lên UI
+      const minimalMetadata: Record<string, unknown> = {
+        eventId,
+        title: payload.metadata?.title || payload.metadata?.eventTitle || "",
+        startDate: payload.metadata?.startDate,
+        inviterName: payload.metadata?.inviterName || "",
+      };
+
       const notificationsToInsert = payload.userIds.map((userId) => ({
         userId,
         type: "CALENDAR_INVITE",
-        referenceId: payload.referenceId || (payload.metadata?.eventId as string) || "",
-        metadata: payload.metadata,
+        referenceId: eventId,
+        metadata: minimalMetadata,
         isRead: false,
         isNotified: false,
         canPopup: true,
@@ -360,7 +371,7 @@ export class NotificationsService {
   }
 
   // Cập nhật trạng thái thông báo khi user phản hồi RSVP
-  @OnEvent("notification.calendar_rsvp", { async: true })
+  @OnEvent("notification.calendar_rsvp")
   async handleCalendarRSVP(payload: {
     userId: string;
     eventId: string;
@@ -371,12 +382,25 @@ export class NotificationsService {
         {
           userId: payload.userId,
           type: "CALENDAR_INVITE",
-          referenceId: payload.eventId,
+          $or: [
+            { referenceId: payload.eventId },
+            { "metadata.eventId": payload.eventId },
+          ],
         },
         {
           $set: {
             "metadata.rsvpStatus": payload.status,
             isRead: true,
+          },
+          $unset: {
+            "metadata.eventData": "",
+            "metadata.endDate": "",
+            "metadata.inviterId": "",
+            "metadata.inviterAvatarUrl": "",
+            "metadata.meetingCode": "",
+            "metadata.location": "",
+            "metadata.description": "",
+            "metadata.roomType": "",
           },
         },
       );

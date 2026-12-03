@@ -31,15 +31,37 @@ export const notificationsApi = baseApi.injectEndpoints({
         return `${endpointName}-${typeKey}-${readKey}`;
       },
 
-      // Gộp (Merge) dữ liệu mới vào cache cũ
+      // Gộp (Merge) dữ liệu mới vào cache cũ và chống trùng lặp _id
       merge: (currentCache, newItems, { arg }) => {
         if (!arg.cursor) {
-          // Nếu gọi lại không có cursor (ví dụ pull to refresh), ghi đè toàn bộ cache
-          return newItems;
+          // Nếu gọi lại không có cursor (ví dụ pull to refresh), ghi đè toàn bộ cache (vẫn dedupe để an toàn)
+          const seen = new Set<string>();
+          return {
+            ...newItems,
+            items: newItems.items.filter((item) => {
+              if (!item._id || seen.has(item._id)) return false;
+              seen.add(item._id);
+              return true;
+            }),
+          };
         }
 
-        // Nếu gọi các trang tiếp theo, nối (push) thêm dữ liệu vào mảng items cũ
-        currentCache.items.push(...newItems.items);
+        // Nếu gọi các trang tiếp theo, chỉ thêm những item chưa tồn tại và cập nhật item trùng _id
+        const indexById = new Map<string, number>();
+        currentCache.items.forEach((item, idx) => {
+          if (item._id) indexById.set(item._id, idx);
+        });
+
+        for (const item of newItems.items) {
+          if (!item._id) continue;
+          const existingIdx = indexById.get(item._id);
+          if (existingIdx !== undefined) {
+            currentCache.items[existingIdx] = item;
+          } else {
+            indexById.set(item._id, currentCache.items.length);
+            currentCache.items.push(item);
+          }
+        }
 
         // Cập nhật lại các thông tin phân trang
         currentCache.nextCursor = newItems.nextCursor;
