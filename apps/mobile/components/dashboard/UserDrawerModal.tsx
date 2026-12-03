@@ -16,6 +16,10 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../../lib/supabase";
 import { toast } from "../../lib/toast";
 import { useGetMeQuery } from "../../lib/redux/api/usersApi";
+import { useDispatch } from "react-redux";
+import { baseApi } from "../../lib/redux/api/baseApi";
+import { socket } from "../../lib/socket";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 
 interface UserDrawerModalProps {
   isOpen: boolean;
@@ -31,6 +35,7 @@ export default function UserDrawerModal({
 }: UserDrawerModalProps) {
   const { t } = useTranslation();
   const router = useRouter();
+  const dispatch = useDispatch();
   const insets = useSafeAreaInsets();
   const { data: profile } = useGetMeQuery();
 
@@ -97,6 +102,11 @@ export default function UserDrawerModal({
       handleClose();
       const { error } = await supabase.auth.signOut({ scope: "local" });
       if (error) throw error;
+      dispatch(baseApi.util.resetApiState());
+      AsyncStorage.removeItem("@tobo_agent_chat_history").catch(() => {});
+      if (socket.connected) {
+        socket.disconnect();
+      }
       router.replace("/(auth)/login");
     } catch (error) {
       console.error("Lỗi đăng xuất", error);

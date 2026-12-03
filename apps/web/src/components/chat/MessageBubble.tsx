@@ -23,6 +23,8 @@ interface MessageBubbleProps {
   currentUserId?: string;
   isHighlighted?: boolean;
   isPinning?: boolean;
+  isFirstInGroup?: boolean;
+  isLastInGroup?: boolean;
   onReply: (message: DirectMessageResponse) => void;
   onReact: (messageId: string, emoji: string) => void;
   onDelete: (messageId: string) => void;
@@ -44,6 +46,8 @@ export default function MessageBubble({
   currentUserId,
   isHighlighted,
   isPinning,
+  isFirstInGroup = true,
+  isLastInGroup = true,
   onReply,
   onReact,
   onDelete,
@@ -73,31 +77,47 @@ export default function MessageBubble({
   const isDeleted = Boolean(message.deletedAt);
   const timeFormatted = formatMessageTime(message.createdAt);
 
+  // Bo góc theo vị trí trong nhóm (tham khảo MeetingChat)
+  const bubbleRadius = isDeleted
+    ? "rounded-xl"
+    : isMe
+      ? `rounded-2xl ${isFirstInGroup ? "rounded-tr-2xl" : "rounded-tr-md"} ${
+          isLastInGroup ? "rounded-br-xs" : "rounded-br-md"
+        }`
+      : `rounded-2xl ${isFirstInGroup ? "rounded-tl-2xl" : "rounded-tl-md"} ${
+          isLastInGroup ? "rounded-bl-xs" : "rounded-bl-md"
+        }`;
+
   return (
     <div
       id={`message-${message.id}`}
-      className={`group relative flex gap-2.5 px-4 py-1.5 transition-all duration-500 ${
+      className={`group relative flex gap-2.5 px-4 transition-all duration-500 ${
+        isFirstInGroup ? "mt-2.5" : "mt-0.5"
+      } ${isLastInGroup ? "mb-0.5" : ""} ${
         isMe ? "flex-row-reverse" : "flex-row"
       } ${
         isHighlighted
-          ? "bg-amber-100/70 ring-2 ring-amber-400/90 rounded-2xl shadow-sm my-1"
+          ? "bg-amber-100/70 ring-2 ring-amber-400/90 rounded-2xl shadow-sm my-1 py-1"
           : ""
       }`}
     >
-      {/* Avatar (chỉ hiển thị cho người khác gửi) */}
-      {!isMe && (
-        <UserAvatar
-          avatarUrl={message.sender?.avatarUrl}
-          displayName={message.sender?.displayName}
-          size="w-8 h-8"
-          className="self-end mb-1"
-        />
-      )}
+      {/* Avatar (chỉ hiển thị cho tin cuối cùng trong nhóm của người khác, các tin trên giữ khoảng trống thẳng hàng) */}
+      {!isMe &&
+        (isLastInGroup ? (
+          <UserAvatar
+            avatarUrl={message.sender?.avatarUrl}
+            displayName={message.sender?.displayName}
+            size="w-8 h-8"
+            className="self-end mb-0.5 shrink-0"
+          />
+        ) : (
+          <div className="w-8 shrink-0" />
+        ))}
 
       {/* Bubble Container */}
       <div className={`relative max-w-[75%] sm:max-w-[70%] md:max-w-[65%] flex flex-col ${isMe ? "items-end" : "items-start"}`}>
-        {/* Sender Name (nếu không phải mình) */}
-        {!isMe && message.sender?.displayName && (
+        {/* Sender Name (chỉ hiện 1 lần ở tin đầu nhóm của người khác) */}
+        {!isMe && isFirstInGroup && message.sender?.displayName && (
           <span className="text-[11px] font-semibold text-slate-500 mb-1 ml-1">
             {message.sender.displayName}
           </span>
@@ -105,12 +125,12 @@ export default function MessageBubble({
 
         {/* Message Card */}
         <div
-          className={`relative px-3.5 py-2.5 rounded-2xl text-sm transition-all duration-200 ${
+          className={`relative px-3.5 py-2 text-sm transition-all duration-200 ${bubbleRadius} ${
             isDeleted
-              ? "bg-slate-100/80 border border-slate-200 text-slate-400 italic rounded-xl"
+              ? "bg-slate-100/80 border border-slate-200 text-slate-400 italic"
               : isMe
-              ? "bg-brand-500 text-white shadow-sm rounded-br-xs selection:bg-white selection:text-brand-600"
-              : "bg-white border border-slate-200/80 text-slate-800 shadow-xs rounded-bl-xs selection:bg-brand-100"
+              ? "bg-brand-500 text-white shadow-sm selection:bg-white selection:text-brand-600"
+              : "bg-white border border-slate-200/80 text-slate-800 shadow-xs selection:bg-brand-100"
           }`}
         >
           {/* Huy hiệu đã ghim */}
@@ -160,14 +180,16 @@ export default function MessageBubble({
             </>
           )}
 
-          {/* Thời gian gửi bên trong bubble */}
-          <div
-            className={`text-[10px] mt-1 flex items-center justify-end gap-1 ${
-              isMe ? "text-blue-100/90" : "text-slate-400"
-            }`}
-          >
-            <span>{timeFormatted}</span>
-          </div>
+          {/* Thời gian gửi bên trong bubble (chỉ hiện ở tin cuối nhóm để gọn gàng) */}
+          {isLastInGroup && (
+            <div
+              className={`text-[10px] mt-1 flex items-center justify-end gap-1 ${
+                isMe ? "text-blue-100/90" : "text-slate-400"
+              }`}
+            >
+              <span>{timeFormatted}</span>
+            </div>
+          )}
         </div>
 
         {/* Reactions List */}

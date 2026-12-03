@@ -47,6 +47,63 @@ import MobileConversationDetailsModal from "../../components/chat/MobileConversa
 import * as FileSystem from "expo-file-system/legacy";
 import { useTranslation } from "react-i18next";
 
+const GROUP_TIME_GAP_MS = 5 * 60 * 1000; // 5 phút
+
+function isSameDay(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  const da = new Date(a);
+  const db = new Date(b);
+  return (
+    da.getFullYear() === db.getFullYear() &&
+    da.getMonth() === db.getMonth() &&
+    da.getDate() === db.getDate()
+  );
+}
+
+function canGroupMessages(
+  prev?: DirectMessageResponse,
+  curr?: DirectMessageResponse
+): boolean {
+  if (!prev || !curr) return false;
+  if (prev.senderId !== curr.senderId) return false;
+  if (!isSameDay(prev.createdAt, curr.createdAt)) return false;
+  const prevTime = new Date(prev.createdAt).getTime();
+  const currTime = new Date(curr.createdAt).getTime();
+  if (Number.isNaN(prevTime) || Number.isNaN(currTime)) return true;
+  return Math.abs(currTime - prevTime) <= GROUP_TIME_GAP_MS;
+}
+
+function formatDateSeparator(
+  dateStr: string,
+  t: (key: string, fallback: string) => string
+): string {
+  try {
+    const date = new Date(dateStr);
+    const now = new Date();
+    const isToday =
+      date.getDate() === now.getDate() &&
+      date.getMonth() === now.getMonth() &&
+      date.getFullYear() === now.getFullYear();
+    if (isToday) return t("chat.today", "Hôm nay");
+
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    const isYesterday =
+      date.getDate() === yesterday.getDate() &&
+      date.getMonth() === yesterday.getMonth() &&
+      date.getFullYear() === yesterday.getFullYear();
+    if (isYesterday) return t("chat.yesterday", "Hôm qua");
+
+    return date.toLocaleDateString(undefined, {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+  } catch {
+    return "";
+  }
+}
+
 export default function ConversationScreen() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
@@ -599,7 +656,7 @@ export default function ConversationScreen() {
                 </TouchableOpacity>
               ) : null
             }
-            renderItem={({ item }) => {
+            renderItem={({ item, index }) => {
               const isMsgPinned = Boolean(
                 item.isPinned ||
                   pinnedMessages.some(
@@ -607,19 +664,42 @@ export default function ConversationScreen() {
                   )
               );
 
+              const prevMsg = index > 0 ? localMessages[index - 1] : undefined;
+              const nextMsg =
+                index < localMessages.length - 1
+                  ? localMessages[index + 1]
+                  : undefined;
+
+              const showDate = !prevMsg || !isSameDay(prevMsg.createdAt, item.createdAt);
+              const isFirstInGroup = showDate || !canGroupMessages(prevMsg, item);
+              const isLastInGroup = !canGroupMessages(item, nextMsg);
+
               return (
-                <MobileMessageBubble
-                  message={{ ...item, isPinned: isMsgPinned }}
-                  currentUserId={currentUserId}
-                  isHighlighted={highlightedMessageId === item.id}
-                  onLongPress={(m) => setActionSheetMessage(m)}
-                  onOpenReactions={(messageId, emoji) =>
-                    setReactionsModal({ visible: true, messageId, initialTab: emoji })
-                  }
-                  onJumpToReply={(replyId) => handleJumpToMessage(replyId)}
-                  onPreviewAttachment={(att) => setPreviewAttachment(att)}
-                  onDownloadAttachment={handleDownloadAttachment}
-                />
+                <View>
+                  {showDate && Boolean(item.createdAt) && (
+                    <View className="items-center my-3">
+                      <View className="px-3 py-1 rounded-full bg-slate-200/80">
+                        <Text className="text-[11px] font-semibold text-slate-500">
+                          {formatDateSeparator(item.createdAt, t)}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+                  <MobileMessageBubble
+                    message={{ ...item, isPinned: isMsgPinned }}
+                    currentUserId={currentUserId}
+                    isHighlighted={highlightedMessageId === item.id}
+                    isFirstInGroup={isFirstInGroup}
+                    isLastInGroup={isLastInGroup}
+                    onLongPress={(m) => setActionSheetMessage(m)}
+                    onOpenReactions={(messageId, emoji) =>
+                      setReactionsModal({ visible: true, messageId, initialTab: emoji })
+                    }
+                    onJumpToReply={(replyId) => handleJumpToMessage(replyId)}
+                    onPreviewAttachment={(att) => setPreviewAttachment(att)}
+                    onDownloadAttachment={handleDownloadAttachment}
+                  />
+                </View>
               );
             }}
           />

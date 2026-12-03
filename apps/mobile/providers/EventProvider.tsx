@@ -49,7 +49,12 @@ export function EventProvider({
   }, []);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId) {
+      if (socket.connected) {
+        socket.disconnect();
+      }
+      return;
+    }
 
     // 1. Đảm bảo Socket luôn kết nối
     if (!socket.connected) {

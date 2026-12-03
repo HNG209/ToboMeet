@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useDispatch } from "react-redux";
 import { toast } from "sonner";
 import { roomsApi } from "@/lib/redux/api/roomsApi";
+import { baseApi } from "@/lib/redux/api/baseApi";
 import { AppDispatch } from "@/lib/redux/store";
 import { useRouter } from "next/navigation";
 
@@ -115,12 +116,26 @@ export function EventProvider({
     let cleanup: (() => void) | void;
     setupSocket().then((fn) => { cleanup = fn; });
 
-    // Lắng nghe sự kiện Auth state change để tự động join room khi đăng nhập
+    // Lắng nghe sự kiện Auth state change để tự động join room khi đăng nhập & dọn cache khi đổi tài khoản
     const supabase = createClient();
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") {
+        activeUserId = undefined;
+        hasJoinedRef.current = false;
+        dispatch(baseApi.util.resetApiState());
+        if (socket.connected) {
+          socket.disconnect();
+        }
+        return;
+      }
+
       if (session?.user?.id) {
+        if (activeUserId && activeUserId !== session.user.id) {
+          dispatch(baseApi.util.resetApiState());
+          hasJoinedRef.current = false;
+        }
         activeUserId = session.user.id;
         if (socket.connected) {
           joinUserRoom(activeUserId);

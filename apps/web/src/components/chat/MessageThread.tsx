@@ -49,6 +49,32 @@ interface MessageThreadProps {
   showDetails?: boolean;
 }
 
+const GROUP_TIME_GAP_MS = 5 * 60 * 1000; // 5 phút
+
+function isSameDay(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  const da = new Date(a);
+  const db = new Date(b);
+  return (
+    da.getFullYear() === db.getFullYear() &&
+    da.getMonth() === db.getMonth() &&
+    da.getDate() === db.getDate()
+  );
+}
+
+function canGroupMessages(
+  prev?: DirectMessageResponse,
+  curr?: DirectMessageResponse,
+): boolean {
+  if (!prev || !curr) return false;
+  if (prev.senderId !== curr.senderId) return false;
+  if (!isSameDay(prev.createdAt, curr.createdAt)) return false;
+  const prevTime = new Date(prev.createdAt).getTime();
+  const currTime = new Date(curr.createdAt).getTime();
+  if (Number.isNaN(prevTime) || Number.isNaN(currTime)) return true;
+  return Math.abs(currTime - prevTime) <= GROUP_TIME_GAP_MS;
+}
+
 function formatDateSeparator(dateStr: string, t: (key: any) => string) {
   try {
     const date = new Date(dateStr);
@@ -326,7 +352,7 @@ export default function MessageThread({
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-2 py-4 space-y-2"
+        className="flex-1 overflow-y-auto px-2 py-4"
       >
         {/* Load more spinner */}
         {isLoadingMore && (
@@ -370,6 +396,15 @@ export default function MessageThread({
               isPinned: isMsgPinned,
             };
 
+            const prevMsg = idx > 0 ? uniqueMessages[idx - 1] : undefined;
+            const nextMsg =
+              idx < uniqueMessages.length - 1
+                ? uniqueMessages[idx + 1]
+                : undefined;
+
+            const isFirstInGroup = showDate || !canGroupMessages(prevMsg, msg);
+            const isLastInGroup = !canGroupMessages(msg, nextMsg);
+
             const itemKey = msg.id || (msg as any)._id || `msg_${idx}`;
 
             return (
@@ -386,6 +421,8 @@ export default function MessageThread({
                   currentUserId={currentUserId}
                   isHighlighted={highlightedMessageId === msg.id}
                   isPinning={pinningMessageId === msg.id}
+                  isFirstInGroup={isFirstInGroup}
+                  isLastInGroup={isLastInGroup}
                   onReply={(m) => setReplyTo(m)}
                   onReact={onReactMessage}
                   onDelete={onDeleteMessage}

@@ -11,6 +11,8 @@ interface MobileMessageBubbleProps {
   message: DirectMessageResponse;
   currentUserId?: string;
   isHighlighted?: boolean;
+  isFirstInGroup?: boolean;
+  isLastInGroup?: boolean;
   onLongPress: (message: DirectMessageResponse) => void;
   onOpenReactions: (messageId: string, emoji?: string) => void;
   onJumpToReply?: (replyMessageId: string) => void;
@@ -40,6 +42,8 @@ export default function MobileMessageBubble({
   message,
   currentUserId,
   isHighlighted,
+  isFirstInGroup = true,
+  isLastInGroup = true,
   onLongPress,
   onOpenReactions,
   onJumpToReply,
@@ -55,27 +59,43 @@ export default function MobileMessageBubble({
     (r) => r.userIds && r.userIds.length > 0
   );
 
+  // Bo góc theo vị trí trong nhóm (tham khảo MeetingChat & MobileChatModal)
+  const bubbleRadius = isDeleted
+    ? "rounded-xl"
+    : isMe
+      ? `rounded-2xl ${isFirstInGroup ? "rounded-tr-2xl" : "rounded-tr-md"} ${
+          isLastInGroup ? "rounded-br-xs" : "rounded-br-md"
+        }`
+      : `rounded-2xl ${isFirstInGroup ? "rounded-tl-2xl" : "rounded-tl-md"} ${
+          isLastInGroup ? "rounded-bl-xs" : "rounded-bl-md"
+        }`;
+
   return (
     <View
-      className={`my-1.5 px-3 flex-row ${isMe ? "justify-end" : "justify-start"} ${
+      className={`px-3 flex-row ${isFirstInGroup ? "mt-2.5" : "mt-0.5"} ${
+        isLastInGroup ? "mb-0.5" : ""
+      } ${isMe ? "justify-end" : "justify-start"} ${
         isHighlighted ? "bg-amber-100/70 p-2 rounded-2xl" : ""
       }`}
     >
-      {/* Avatar for other user */}
-      {!isMe && (
-        <View className="mr-2 self-end mb-1">
-          <MobileUserAvatar
-            avatarUrl={message.sender?.avatarUrl}
-            displayName={message.sender?.displayName}
-            size={32}
-          />
-        </View>
-      )}
+      {/* Avatar for other user (chỉ hiện ở tin cuối nhóm, các tin trên giữ khoảng trống thẳng hàng) */}
+      {!isMe &&
+        (isLastInGroup ? (
+          <View className="mr-2 self-end mb-0.5">
+            <MobileUserAvatar
+              avatarUrl={message.sender?.avatarUrl}
+              displayName={message.sender?.displayName}
+              size={32}
+            />
+          </View>
+        ) : (
+          <View style={{ width: 32 }} className="mr-2" />
+        ))}
 
       {/* Bubble Container */}
-      <View className="max-w-[78%]">
-        {/* Sender name for other user */}
-        {!isMe && Boolean(message.sender?.displayName) && (
+      <View className={`max-w-[78%] ${isMe ? "items-end" : "items-start"}`}>
+        {/* Sender name for other user (chỉ hiện 1 lần ở tin đầu nhóm) */}
+        {!isMe && isFirstInGroup && Boolean(message.sender?.displayName) && (
           <Text className="text-[11px] font-semibold text-slate-500 mb-1 ml-1">
             {message.sender?.displayName}
           </Text>
@@ -84,12 +104,12 @@ export default function MobileMessageBubble({
         <TouchableOpacity
           activeOpacity={0.85}
           onLongPress={() => !isDeleted && onLongPress(message)}
-          className={`p-3 rounded-2xl ${
+          className={`px-3 py-2.5 ${bubbleRadius} ${
             isDeleted
               ? "bg-slate-100 border border-slate-200"
               : isMe
-              ? "bg-blue-600 rounded-br-xs"
-              : "bg-slate-100 rounded-bl-xs"
+              ? "bg-blue-600"
+              : "bg-slate-100"
           }`}
         >
           {/* Pinned pill tag */}
@@ -360,16 +380,18 @@ export default function MobileMessageBubble({
             </>
           )}
 
-          {/* Timestamp inside bubble */}
-          <View className="flex-row justify-end mt-1">
-            <Text
-              className={`text-[10px] ${
-                isMe ? "text-blue-200" : "text-slate-400"
-              }`}
-            >
-              {timeFormatted}
-            </Text>
-          </View>
+          {/* Timestamp inside bubble (chỉ hiện ở tin cuối nhóm) */}
+          {isLastInGroup && (
+            <View className="flex-row justify-end mt-1">
+              <Text
+                className={`text-[10px] ${
+                  isMe ? "text-blue-200" : "text-slate-400"
+                }`}
+              >
+                {timeFormatted}
+              </Text>
+            </View>
+          )}
         </TouchableOpacity>
 
         {/* Reaction Bar */}
