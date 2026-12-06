@@ -4,12 +4,28 @@ import { useState, useEffect } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { useGetSessionsQuery } from "@/lib/redux/api/usersApi";
-import { X, Globe, Check, Monitor, Video, Radio, Sliders, Power, Loader2 } from "lucide-react";
+import {
+  X,
+  Globe,
+  Check,
+  Monitor,
+  Video,
+  Radio,
+  Sliders,
+  Power,
+  Loader2,
+  RefreshCw,
+  Download,
+  Trash2,
+  AlertTriangle,
+  ArrowDownCircle,
+} from "lucide-react";
 import { toast } from "sonner";
 import { DeviceSettings } from "./DeviceSettings";
 import { RecordingSettings } from "./RecordingSettings";
 import { PersonalMeetingSettings } from "./PersonalMeetingSettings";
 import { useIsElectron } from "@/hooks/useIsElectron";
+import { useDesktopUpdater } from "@/hooks/useDesktopUpdater";
 
 interface SettingsDialogProps {
   onClose: () => void;
@@ -29,15 +45,40 @@ export default function SettingsDialog({ onClose }: SettingsDialogProps) {
   const [initialAutoStart, setInitialAutoStart] = useState<boolean>(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  const isElectron = useIsElectron();
+  // Desktop app update & uninstall states
+  const [appVersion, setAppVersion] = useState<string>("");
+  const [isUpdateActionLoading, setIsUpdateActionLoading] = useState(false);
+  const [showUninstallModal, setShowUninstallModal] = useState(false);
+  const [clearDataOnUninstall, setClearDataOnUninstall] = useState(false);
+  const [isUninstalling, setIsUninstalling] = useState(false);
+  const [confirmForceUninstall, setConfirmForceUninstall] = useState(false);
 
-  // Đọc trạng thái khởi động cùng Windows nếu đang ở desktop
+  const isElectron = useIsElectron();
+  const {
+    hasUpdaterApi,
+    state: updaterState,
+    checkForUpdates,
+    downloadUpdate,
+    quitAndInstall,
+  } = useDesktopUpdater();
+
+  // Đọc trạng thái khởi động cùng Windows & thông tin app nếu đang ở desktop
   useEffect(() => {
-    if (typeof window !== "undefined" && (window as any).electronAPI?.getAutoStart) {
-      (window as any).electronAPI.getAutoStart().then((enabled: boolean) => {
+    if (typeof window === "undefined") return;
+    const electronAPI = (window as any).electronAPI;
+    if (electronAPI?.getAutoStart) {
+      electronAPI.getAutoStart().then((enabled: boolean) => {
         setAutoStart(!!enabled);
         setInitialAutoStart(!!enabled);
       });
+    }
+    if (electronAPI?.app?.getInfo) {
+      electronAPI.app
+        .getInfo()
+        .then((info: { version?: string }) => {
+          if (info?.version) setAppVersion(info.version);
+        })
+        .catch(() => {});
     }
   }, []);
 
@@ -49,11 +90,122 @@ export default function SettingsDialog({ onClose }: SettingsDialogProps) {
   // Xử lý sự kiện nhấn phím ESC để đóng
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (showUninstallModal) {
+          if (!isUninstalling) {
+            setShowUninstallModal(false);
+            setConfirmForceUninstall(false);
+          }
+          return;
+        }
+        onClose();
+      }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
+  }, [onClose, showUninstallModal, isUninstalling]);
+
+  const handleDesktopUpdateAction = async () => {
+    setIsUpdateActionLoading(true);
+    try {
+      if (updaterState.status === "downloaded") {
+        const res = await quitAndInstall();
+        if (!res.ok && res.message) {
+          toast.error(res.message);
+        }
+      } else if (updaterState.status === "available") {
+        const res = await downloadUpdate();
+        if (!res.ok && res.message) {
+          toast.error(res.message);
+        }
+      } else {
+        const res = await checkForUpdates();
+        if (!res.ok && res.reason === "dev-mode") {
+          toast.info(
+            t("general.update_dev_notice", {
+              defaultValue:
+                "Tính năng cập nhật chỉ hoạt động trên bản cài đặt chính thức.",
+            }),
+          );
+        } else if (!res.ok && res.message) {
+          toast.error(res.message);
+        } else if (res.state?.status === "not-available") {
+          toast.success(
+            t("general.update_up_to_date", {
+              defaultValue: "Bạn đang sử dụng phiên bản mới nhất!",
+            }),
+          );
+        }
+      }
+    } finally {
+      setIsUpdateActionLoading(false);
+    }
+  };
+
+  const handleConfirmUninstall = async (force = false) => {
+    const uninstallFn =
+      typeof window !== "undefined" ? (window as any).electronAPI?.app?.uninstall : null;
+    if (!uninstallFn) {
+      toast.error(
+        t("general.uninstall_unsupported", {
+          defaultValue: "Phiên bản ứng dụng hiện tại chưa hỗ trợ gỡ cài đặt trực tiếp.",
+        }),
+      );
+      return;
+    }
+
+    setIsUninstalling(true);
+    try {
+      const res = await uninstallFn({
+        clearData: clearDataOnUninstall,
+        force,
+      });
+
+      if (!res?.ok) {
+        if (res?.reason === "in-meeting") {
+          setConfirmForceUninstall(true);
+          return;
+        }
+        if (res?.reason === "dev-mode") {
+          toast.info(
+            res.message ||
+              t("general.uninstall_dev_notice", {
+                defaultValue: "Không thể gỡ cài đặt khi đang chạy ở chế độ phát triển.",
+              }),
+          );
+        } else {
+          toast.error(
+            res?.message ||
+              t("general.uninstall_failed", {
+                defaultValue: "Không thể mở trình gỡ cài đặt.",
+              }),
+          );
+        }
+        return;
+      }
+
+      if (res.fallback === "windows-settings" && res.message) {
+        toast.info(res.message);
+      } else {
+        toast.success(
+          t("general.uninstall_launching", {
+            defaultValue: "Đang mở trình gỡ cài đặt ToboMeet...",
+          }),
+        );
+      }
+      setShowUninstallModal(false);
+      setConfirmForceUninstall(false);
+    } catch (err: any) {
+      toast.error(
+        err?.message ||
+          t("general.uninstall_failed", {
+            defaultValue: "Không thể mở trình gỡ cài đặt.",
+          }),
+      );
+    } finally {
+      setIsUninstalling(false);
+    }
+  };
 
   const handleSaveGeneralSettings = async () => {
     setIsSaving(true);
@@ -350,6 +502,187 @@ export default function SettingsDialog({ onClose }: SettingsDialogProps) {
                 </div>
               )}
 
+              {/* Mục 3: Cập nhật ứng dụng (Desktop Only) */}
+              {isElectron && hasUpdaterApi && (
+                <div className="flex flex-col gap-3 pt-4 border-t border-slate-100">
+                  <div>
+                    <h4 className="text-sm font-bold text-slate-700">
+                      {t("general.update_header", {
+                        defaultValue: "Cập nhật ứng dụng",
+                      })}
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {t("general.update_desc", {
+                        defaultValue:
+                          "Kiểm tra và cài đặt phiên bản mới nhất của ToboMeet Desktop.",
+                      })}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-slate-200/80 bg-slate-50/50">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                          updaterState.status === "available" ||
+                          updaterState.status === "downloaded"
+                            ? "bg-emerald-50 text-emerald-600"
+                            : "bg-brand-50 text-brand-600"
+                        }`}
+                      >
+                        <ArrowDownCircle className="w-4.5 h-4.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-800">
+                            ToboMeet Desktop v
+                            {appVersion || updaterState.currentVersion || "0.1.0"}
+                          </span>
+                          {updaterState.availableVersion && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              v{updaterState.availableVersion}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5 truncate">
+                          {updaterState.status === "checking"
+                            ? t("general.update_status_checking", {
+                                defaultValue: "Đang kiểm tra bản cập nhật...",
+                              })
+                            : updaterState.status === "available"
+                              ? t("general.update_status_available", {
+                                  version: updaterState.availableVersion || "",
+                                  defaultValue: `Đã có phiên bản mới v${updaterState.availableVersion || ""}`,
+                                })
+                              : updaterState.status === "downloading"
+                                ? t("general.update_status_downloading", {
+                                    progress: updaterState.progress,
+                                    defaultValue: `Đang tải bản cập nhật (${updaterState.progress}%)...`,
+                                  })
+                                : updaterState.status === "downloaded"
+                                  ? t("general.update_status_downloaded", {
+                                      defaultValue:
+                                        "Đã tải xong — sẵn sàng khởi động lại để cài đặt.",
+                                    })
+                                  : updaterState.status === "not-available"
+                                    ? t("general.update_up_to_date", {
+                                        defaultValue:
+                                          "Bạn đang sử dụng phiên bản mới nhất.",
+                                      })
+                                    : updaterState.status === "error"
+                                      ? updaterState.error ||
+                                        t("general.update_status_error", {
+                                          defaultValue:
+                                            "Kiểm tra cập nhật thất bại.",
+                                        })
+                                      : t("general.update_status_idle", {
+                                          defaultValue:
+                                            "Tự động kiểm tra bản mới khi mở ứng dụng.",
+                                        })}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        isUpdateActionLoading ||
+                        updaterState.status === "checking" ||
+                        updaterState.status === "downloading"
+                      }
+                      onClick={handleDesktopUpdateAction}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition-all cursor-pointer disabled:opacity-50 ${
+                        updaterState.status === "downloaded"
+                          ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs"
+                          : updaterState.status === "available"
+                            ? "bg-brand-600 hover:bg-brand-500 text-white shadow-xs"
+                            : "bg-white hover:bg-slate-100 text-slate-700 border border-slate-200"
+                      }`}
+                    >
+                      {isUpdateActionLoading ||
+                      updaterState.status === "checking" ||
+                      updaterState.status === "downloading" ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : updaterState.status === "available" ? (
+                        <Download className="w-3.5 h-3.5" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {updaterState.status === "downloaded"
+                          ? t("general.update_btn_install", {
+                              defaultValue: "Khởi động lại & Cài đặt",
+                            })
+                          : updaterState.status === "available"
+                            ? t("general.update_btn_download", {
+                                defaultValue: "Tải bản cập nhật",
+                              })
+                            : updaterState.status === "downloading"
+                              ? `${updaterState.progress}%`
+                              : t("general.update_btn_check", {
+                                  defaultValue: "Kiểm tra cập nhật",
+                                })}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Mục 4: Gỡ cài đặt ứng dụng (Desktop Only - Danger Zone) */}
+              {isElectron && (
+                <div className="flex flex-col gap-3 pt-4 border-t border-slate-100">
+                  <div>
+                    <h4 className="text-sm font-bold text-red-600">
+                      {t("general.uninstall_header", {
+                        defaultValue: "Gỡ cài đặt ứng dụng",
+                      })}
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {t("general.uninstall_desc", {
+                        defaultValue:
+                          "Xóa hoàn toàn ứng dụng ToboMeet Desktop khỏi máy tính của bạn.",
+                      })}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-red-200/70 bg-red-50/40">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-red-100/80 text-red-600 flex items-center justify-center shrink-0">
+                        <Trash2 className="w-4.5 h-4.5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-800">
+                          {t("general.uninstall_title", {
+                            defaultValue: "Gỡ cài đặt ToboMeet Desktop",
+                          })}
+                        </p>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {t("general.uninstall_hint", {
+                            defaultValue:
+                              "Ứng dụng sẽ đóng lại và khởi chạy trình gỡ cài đặt của hệ thống.",
+                          })}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmForceUninstall(false);
+                        setShowUninstallModal(true);
+                      }}
+                      className="px-3.5 py-2 rounded-xl border border-red-300 bg-white hover:bg-red-600 hover:text-white hover:border-red-600 text-red-600 text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>
+                        {t("general.uninstall_btn", {
+                          defaultValue: "Xóa ứng dụng",
+                        })}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Nút Lưu bên dưới */}
               <div className="mt-auto pt-6 border-t border-slate-100 flex items-center justify-end gap-3 shrink-0">
                 <button
@@ -394,6 +727,103 @@ export default function SettingsDialog({ onClose }: SettingsDialogProps) {
           )}
         </main>
       </div>
+
+      {/* Modal xác nhận gỡ cài đặt ứng dụng Desktop */}
+      {showUninstallModal && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+            onClick={() => {
+              if (!isUninstalling) {
+                setShowUninstallModal(false);
+                setConfirmForceUninstall(false);
+              }
+            }}
+          />
+          <div className="relative bg-white border border-slate-200 rounded-3xl shadow-2xl w-full max-w-md p-6 flex flex-col gap-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start gap-3.5">
+              <div className="w-11 h-11 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-base font-extrabold text-slate-800">
+                  {t("general.uninstall_confirm_title", {
+                    defaultValue: "Xác nhận gỡ cài đặt ToboMeet?",
+                  })}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  {t("general.uninstall_confirm_desc", {
+                    defaultValue:
+                      "Ứng dụng sẽ tự động tắt tính năng khởi động cùng Windows, đóng lại ngay lập tức và mở trình gỡ cài đặt của hệ thống.",
+                  })}
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={clearDataOnUninstall}
+                onChange={(e) => setClearDataOnUninstall(e.target.checked)}
+                className="mt-0.5 rounded border-slate-300 text-red-600 focus:ring-red-500 cursor-pointer"
+              />
+              <span className="text-xs text-slate-600 leading-relaxed">
+                {t("general.uninstall_clear_data", {
+                  defaultValue:
+                    "Xóa dữ liệu đăng nhập và bộ nhớ đệm cục bộ trước khi gỡ cài đặt",
+                })}
+              </span>
+            </label>
+
+            {confirmForceUninstall && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  {t("general.uninstall_in_meeting_warning", {
+                    defaultValue:
+                      "Bạn đang ở trong một cuộc họp. Nếu tiếp tục, cuộc họp sẽ bị ngắt kết nối ngay lập tức.",
+                  })}
+                </span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={isUninstalling}
+                onClick={() => {
+                  setShowUninstallModal(false);
+                  setConfirmForceUninstall(false);
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {t("cancel", { defaultValue: "Hủy bỏ" })}
+              </button>
+              <button
+                type="button"
+                disabled={isUninstalling}
+                onClick={() => handleConfirmUninstall(confirmForceUninstall)}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold flex items-center gap-2 shadow-sm shadow-red-600/20 transition-all cursor-pointer disabled:opacity-50"
+              >
+                {isUninstalling ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {confirmForceUninstall
+                    ? t("general.uninstall_force_confirm", {
+                        defaultValue: "Rời họp & Gỡ ngay",
+                      })
+                    : t("general.uninstall_confirm_btn", {
+                        defaultValue: "Xác nhận gỡ cài đặt",
+                      })}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

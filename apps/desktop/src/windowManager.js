@@ -9,6 +9,9 @@ let isForceClosingMeeting = false;
 
 function setQuitting(val) {
   isQuitting = !!val;
+  if (isQuitting) {
+    isForceClosingMeeting = true;
+  }
 }
 
 // IPC listener: xác nhận đóng cửa sổ cuộc họp sau khi rời phòng

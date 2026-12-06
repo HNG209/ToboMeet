@@ -7,20 +7,33 @@ let tray = null;
  * Initializes the system tray with context menu and click handlers.
  * @param {Object} handlers
  * @param {Function} handlers.onOpen - Callback when user clicks 'Open' or clicks tray icon
+ * @param {Function} [handlers.onCheckForUpdates] - Callback when user clicks 'Check for Updates'
  * @param {Function} handlers.onQuit - Callback when user clicks 'Quit'
  */
-function createTray({ onOpen, onQuit }) {
+function createTray({ onOpen, onCheckForUpdates, onQuit }) {
   if (tray) return tray;
 
   tray = new Tray(ICON_PATH);
 
-  const contextMenu = Menu.buildFromTemplate([
+  const menuTemplate = [
     {
       label: `Open ${APP_NAME}`,
       click: () => {
         if (typeof onOpen === "function") onOpen();
       },
     },
+  ];
+
+  if (typeof onCheckForUpdates === "function") {
+    menuTemplate.push({
+      label: "Check for Updates",
+      click: () => {
+        onCheckForUpdates();
+      },
+    });
+  }
+
+  menuTemplate.push(
     { type: "separator" },
     {
       label: "Quit",
@@ -28,7 +41,9 @@ function createTray({ onOpen, onQuit }) {
         if (typeof onQuit === "function") onQuit();
       },
     },
-  ]);
+  );
+
+  const contextMenu = Menu.buildFromTemplate(menuTemplate);
 
   tray.setToolTip(`${APP_NAME} - Video Conferencing Platform`);
   tray.setContextMenu(contextMenu);

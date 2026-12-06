@@ -4,6 +4,7 @@ const {
   createMainWindow,
   getMainWindow,
   restoreAndFocus,
+  setQuitting,
 } = require("./src/windowManager");
 const { createTray, destroyTray } = require("./src/trayManager");
 const {
@@ -25,6 +26,13 @@ const {
   flushQueuedDeepLink,
   cleanupDesktopAuth,
 } = require("./src/desktopAuth");
+const {
+  setupUpdaterIpc,
+  startAutoUpdateSchedule,
+  stopAutoUpdateSchedule,
+  checkForUpdates,
+} = require("./src/updater");
+const { setupAppMaintenanceIpc } = require("./src/appMaintenance");
 
 // Set Windows App User Model ID so notifications and taskbar show 'ToboMeet'
 if (process.platform === "win32") {
@@ -64,8 +72,19 @@ if (!gotTheLock) {
 // ==========================================
 // APPLICATION LIFECYCLE
 // ==========================================
+function prepareForImmediateQuit() {
+  isQuitting = true;
+  setQuitting(true);
+  stopAutoUpdateSchedule();
+  cleanupDesktopAuth();
+  destroyTray();
+  disconnectSocket();
+}
+
 async function handleQuit() {
   isQuitting = true;
+  setQuitting(true);
+  stopAutoUpdateSchedule();
   if (hasPendingRecordingExports()) {
     console.log("[Main] Waiting for background recording exports to finish before quitting...");
     const win = getMainWindow();
@@ -91,10 +110,19 @@ app.whenReady().then(() => {
     callback(permission === "media");
   });
 
-  // 2. Initialize screen sharing, recording, and external browser auth handlers
+  // 2. Initialize screen sharing, recording, external browser auth, auto-updater, and app maintenance handlers
   setupScreenShareHandler(meetingSession);
   setupRecordingIpc();
   setupDesktopAuthIpc();
+  setupUpdaterIpc({
+    onPrepareQuit: prepareForImmediateQuit,
+  });
+  setupAppMaintenanceIpc({
+    onForceQuit: () => {
+      prepareForImmediateQuit();
+      app.quit();
+    },
+  });
 
   // 3. Initialize Socket.IO bridge and connection
   setupSocketIpc();
@@ -130,10 +158,17 @@ app.whenReady().then(() => {
     onOpen: () => {
       restoreAndFocus();
     },
+    onCheckForUpdates: () => {
+      restoreAndFocus();
+      checkForUpdates({ manual: true });
+    },
     onQuit: () => {
       handleQuit();
     },
   });
+
+  // 6. Start automatic background update checks (packaged builds only)
+  startAutoUpdateSchedule();
 
   app.on("activate", () => {
     const win = getMainWindow();
@@ -157,6 +192,8 @@ let isWaitingForExportsOnQuit = false;
 
 app.on("before-quit", (event) => {
   isQuitting = true;
+  setQuitting(true);
+  stopAutoUpdateSchedule();
   if (hasPendingRecordingExports() && !isWaitingForExportsOnQuit) {
     event.preventDefault();
     isWaitingForExportsOnQuit = true;

@@ -16,6 +16,7 @@ import ToboAgentChat from "@/components/ai-agent/ToboAgentChat";
 import GlobalSearch from "@/components/common/GlobalSearch";
 import UserProfileMenu from "@/components/common/UserProfileMenu";
 import DesktopWindowControls from "@/components/common/DesktopWindowControls";
+import DesktopUpdateButton from "@/components/common/DesktopUpdateButton";
 
 // Persistent Tab Views
 import DashboardContent from "@/components/dashboard/DashboardContent";
@@ -289,6 +290,9 @@ function HomeLayoutInner({
                 onClose={() => setShowNotifications(false)}
               />
             </div>
+
+            {/* Nút cập nhật ứng dụng Desktop (nằm kế Avatar người dùng) */}
+            <DesktopUpdateButton />
 
             <UserProfileMenu
               user={myProfile}

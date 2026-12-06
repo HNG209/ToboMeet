@@ -52,6 +52,25 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getAutoStart: () => ipcRenderer.invoke("app:get-auto-start"),
   setAutoStart: (enable) => ipcRenderer.invoke("app:set-auto-start", enable),
 
+  // Desktop app info & uninstall API
+  app: {
+    getInfo: () => ipcRenderer.invoke("app:get-info"),
+    uninstall: (options) => ipcRenderer.invoke("app:uninstall", options),
+  },
+
+  // Auto-updater API (check, confirm download, confirm restart & install)
+  updater: {
+    getState: () => ipcRenderer.invoke("updater:get-state"),
+    checkForUpdates: () => ipcRenderer.invoke("updater:check"),
+    downloadUpdate: () => ipcRenderer.invoke("updater:download"),
+    quitAndInstall: (options) => ipcRenderer.invoke("updater:install", options),
+    onStatus: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("updater:status", listener);
+      return () => ipcRenderer.removeListener("updater:status", listener);
+    },
+  },
+
   // Window controls API for frameless title bar
   windowControls: {
     minimize: () => ipcRenderer.send("window:minimize"),
