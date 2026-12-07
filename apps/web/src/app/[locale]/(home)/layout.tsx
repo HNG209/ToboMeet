@@ -92,13 +92,21 @@ function HomeLayoutInner({
   });
 
   // Hàm chọn phòng tức thì (0ms) và đồng bộ URL Teams style
-  const selectRoom = (roomId: string | null) => {
+  const selectRoom = (
+    roomId: string | null,
+    options?: { channelId?: string; assignmentId?: string },
+  ) => {
     setSelectedRoomId(roomId);
     setActiveTab("teams");
     setMountedTabs((prev) => ({ ...prev, teams: true }));
 
     if (roomId) {
-      window.history.pushState({ tab: "teams", roomId }, "", `/${locale}/room/${roomId}`);
+      const params = new URLSearchParams();
+      if (options?.channelId) params.set("channel", options.channelId);
+      if (options?.assignmentId) params.set("assignmentId", options.assignmentId);
+      const query = params.toString();
+      const targetUrl = `/${locale}/room/${roomId}${query ? `?${query}` : ""}`;
+      window.history.pushState({ tab: "teams", roomId }, "", targetUrl);
     } else {
       window.history.pushState({ tab: "teams", roomId: null }, "", `/${locale}/dashboard`);
     }
@@ -133,10 +141,11 @@ function HomeLayoutInner({
   // Lắng nghe sự kiện custom "select-room" phát từ bất kỳ đâu (GlobalSearch, EventDetailModal, ...)
   useEffect(() => {
     const handleCustomSelectRoom = (e: any) => {
-      const rId = e.detail?.roomId;
-      if (rId) {
-        selectRoom(rId);
-      }
+      if (!e.detail || !("roomId" in e.detail)) return;
+      const rId = e.detail.roomId ?? null;
+      const channelId = e.detail.channelId;
+      const assignmentId = e.detail.assignmentId;
+      selectRoom(rId, rId ? { channelId, assignmentId } : undefined);
     };
     window.addEventListener("select-room", handleCustomSelectRoom);
     return () => window.removeEventListener("select-room", handleCustomSelectRoom);

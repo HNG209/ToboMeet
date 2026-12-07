@@ -92,6 +92,48 @@ export class RoomsGateway {
   }
 
   /**
+   * Đồng bộ phòng mới (tạo mới hoặc tự tham gia) sang tất cả thiết bị khác của chính người dùng
+   */
+  notifyUserRoomSynced(
+    targetUserId: string,
+    room: any,
+    action: "created" | "joined",
+  ) {
+    const userRoomName = `user_${targetUserId}`;
+    const roomId = room?._id?.toString?.() || room?._id || "";
+    if (roomId) {
+      this.server.in(userRoomName).socketsJoin(`room_${roomId}`);
+    }
+
+    this.server.to(userRoomName).emit("user_room_synced", {
+      action,
+      roomId,
+      room,
+    });
+  }
+
+  /**
+   * Đồng bộ khi chính người dùng rời phòng hoặc giải tán phòng sang tất cả thiết bị khác của họ
+   * - Rời khỏi room_${roomId} trên tất cả socket đang online của user
+   * - Phát sự kiện user_room_removed để client xóa cache và tự động thoát nếu đang đứng trong phòng
+   */
+  notifyUserRoomRemoved(
+    targetUserId: string,
+    roomId: string,
+    reason: "left" | "disbanded",
+    roomName?: string,
+  ) {
+    const userRoomName = `user_${targetUserId}`;
+    this.server.in(userRoomName).socketsLeave(`room_${roomId}`);
+
+    this.server.to(userRoomName).emit("user_room_removed", {
+      roomId,
+      reason,
+      roomName,
+    });
+  }
+
+  /**
    * Phát tín hiệu khi có file mới được upload vào kênh
    */
   notifyFileUploaded(roomId: string, channelId: string, file: any) {

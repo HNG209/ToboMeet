@@ -60,6 +60,7 @@ export class DirectChatService {
     let conversation = await this.conversationModel
       .findOne({ participantIds })
       .lean();
+    let isNewConversation = false;
 
     if (!conversation) {
       const newDoc = await this.conversationModel.create({
@@ -72,9 +73,43 @@ export class DirectChatService {
         },
       });
       conversation = newDoc.toObject();
+      isNewConversation = true;
     }
 
-    return this.formatConversation(conversation, currentUserId, [recipientUser]);
+    const formattedForCurrent = this.formatConversation(
+      conversation,
+      currentUserId,
+      [recipientUser],
+    );
+
+    if (isNewConversation && this.appGateway?.server) {
+      try {
+        // Đồng bộ cuộc trò chuyện mới sang tất cả thiết bị khác của người tạo
+        this.appGateway.server
+          .to(`user_${currentUserId}`)
+          .emit("chat:conversation_created", formattedForCurrent);
+
+        // Đồng bộ cuộc trò chuyện mới sang các thiết bị của người nhận
+        const currentUser = await this.userModel
+          .findOne({ supabaseId: currentUserId })
+          .select("supabaseId displayName avatarUrl email status")
+          .lean();
+        if (currentUser) {
+          const formattedForRecipient = this.formatConversation(
+            conversation,
+            recipientId,
+            [currentUser],
+          );
+          this.appGateway.server
+            .to(`user_${recipientId}`)
+            .emit("chat:conversation_created", formattedForRecipient);
+        }
+      } catch (socketErr) {
+        console.error("[DirectChat] Socket emit conversation_created error:", socketErr);
+      }
+    }
+
+    return formattedForCurrent;
   }
 
   /**
@@ -367,13 +402,25 @@ export class DirectChatService {
           .to(`chat_${conversationId}`)
           .emit("chat:new_message", populatedMsg);
         console.log(`[DirectChat] Emitted chat:new_message to chat_${conversationId}`);
+
+        const conversationUpdatePayload = {
+          conversationId,
+          previewText,
+          lastMessageAt: populatedMsg.createdAt,
+          senderId: currentUserId,
+          message: populatedMsg,
+        };
+
+        // Đồng bộ sang tất cả thiết bị khác của chính người gửi (dù đang ở trang nào)
+        this.appGateway.server
+          .to(`user_${currentUserId}`)
+          .emit("chat:conversation_updated", conversationUpdatePayload);
+
+        // Đồng bộ sang tất cả thiết bị của người nhận
         if (otherParticipantId) {
           this.appGateway.server
             .to(`user_${otherParticipantId}`)
-            .emit("chat:conversation_updated", {
-              conversationId,
-              previewText,
-            });
+            .emit("chat:conversation_updated", conversationUpdatePayload);
           console.log(
             `[DirectChat] Emitted chat:conversation_updated to user_${otherParticipantId}`,
           );
@@ -404,10 +451,17 @@ export class DirectChatService {
 
     try {
       if (this.appGateway?.server) {
-        this.appGateway.server.to(`chat_${conversationId}`).emit("chat:read_updated", {
+        const readPayload = {
           conversationId,
           readerId: currentUserId,
-        });
+        };
+        this.appGateway.server
+          .to(`chat_${conversationId}`)
+          .emit("chat:read_updated", readPayload);
+        // Đồng bộ trạng thái đã đọc sang các thiết bị khác của chính người đọc
+        this.appGateway.server
+          .to(`user_${currentUserId}`)
+          .emit("chat:read_updated", readPayload);
       }
     } catch (socketErr) {
       console.error("[DirectChat] Socket emit read error:", socketErr);

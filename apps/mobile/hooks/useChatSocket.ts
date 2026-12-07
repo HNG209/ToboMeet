@@ -130,11 +130,6 @@ export function useChatSocket({
           },
         ) as any,
       );
-      dispatchRef.current(
-        directChatApi.util.invalidateTags([
-          { type: "DirectConversation", id: "LIST" },
-        ])
-      );
 
       if (message.conversationId === conversationIdRef.current) {
         onNewMessageRef.current?.(message);

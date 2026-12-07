@@ -27,7 +27,7 @@ import {
   ChannelEventModal,
 } from "../../components/calendar";
 
-import { useCalendarSocketEvents } from "../../hooks/socket/useCalendarSocketEvents";
+import { socket } from "../../lib/socket";
 import { supabase } from "../../lib/supabase";
 import {
   calendarApi,
@@ -110,8 +110,66 @@ export default function CalendarScreen() {
     }
   }, [searchQuery, searchActive, triggerSearch]);
 
-  // Realtime socket event listeners thông qua hook dùng chung
-  useCalendarSocketEvents();
+  // Đồng bộ EventDetailModal đang mở khi sự kiện bị sửa/xóa từ thiết bị khác (cache toàn cục đã do GlobalSocketListeners đảm nhiệm)
+  const selectedEventForDetailRef = useRef<CalendarEvent | null>(null);
+  selectedEventForDetailRef.current = selectedEventForDetail;
+
+  useEffect(() => {
+    const handleEventUpdated = (data: {
+      eventId: string;
+      event?: CalendarEvent;
+    }) => {
+      if (
+        selectedEventForDetailRef.current &&
+        selectedEventForDetailRef.current._id === data?.eventId &&
+        data?.event
+      ) {
+        setSelectedEventForDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...data.event,
+                startDate: prev.isOccurrence
+                  ? prev.startDate
+                  : data.event!.startDate,
+                endDate: prev.isOccurrence
+                  ? prev.endDate
+                  : data.event!.endDate,
+              }
+            : prev,
+        );
+      }
+    };
+
+    const handleEventDeleted = (data: {
+      eventId: string;
+      deleteType?: "single" | "all";
+      occurrenceDate?: string;
+    }) => {
+      const current = selectedEventForDetailRef.current;
+      if (!current || current._id !== data?.eventId) return;
+
+      const cleanDate = data.occurrenceDate?.substring(0, 10);
+      const matchesOccurrence =
+        data.deleteType !== "single" ||
+        !cleanDate ||
+        current.occurrenceDate === cleanDate ||
+        current.startDate?.startsWith(cleanDate);
+
+      if (matchesOccurrence) {
+        setDetailModalVisible(false);
+        setSelectedEventForDetail(null);
+      }
+    };
+
+    socket.on("calendar_event_updated", handleEventUpdated);
+    socket.on("calendar_event_deleted", handleEventDeleted);
+
+    return () => {
+      socket.off("calendar_event_updated", handleEventUpdated);
+      socket.off("calendar_event_deleted", handleEventDeleted);
+    };
+  }, []);
 
   const onRefresh = async () => {
     setRefreshing(true);

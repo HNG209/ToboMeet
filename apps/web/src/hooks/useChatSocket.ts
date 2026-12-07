@@ -137,43 +137,6 @@ export function useChatSocket({
           },
         ),
       );
-      // Cập nhật danh sách conversation ngoài sidebar trực tiếp vào cache RTK Query (0 network request)
-      dispatchRef.current(
-        directChatApi.util.updateQueryData("getConversations", undefined, (draft) => {
-          const index = draft.findIndex((c) => c.id === msg.conversationId);
-          if (index !== -1) {
-            draft[index].lastMessagePreview =
-              msg.content || (msg.attachments?.length ? "[Tệp đính kèm]" : "");
-            draft[index].lastMessageAt = msg.createdAt;
-            if (msg.conversationId !== conversationIdRef.current) {
-              draft[index].unreadCount = (draft[index].unreadCount || 0) + 1;
-            }
-            const [conv] = draft.splice(index, 1);
-            draft.unshift(conv);
-          }
-        }),
-      );
-    };
-
-    const handleConversationUpdated = (data: {
-      conversationId: string;
-      previewText: string;
-    }) => {
-      console.log("[ChatSocket] Received chat:conversation_updated:", data);
-      dispatchRef.current(
-        directChatApi.util.updateQueryData("getConversations", undefined, (draft) => {
-          const index = draft.findIndex((c) => c.id === data.conversationId);
-          if (index !== -1) {
-            draft[index].lastMessagePreview = data.previewText;
-            draft[index].lastMessageAt = new Date().toISOString();
-            if (data.conversationId !== conversationIdRef.current) {
-              draft[index].unreadCount = (draft[index].unreadCount || 0) + 1;
-            }
-            const [conv] = draft.splice(index, 1);
-            draft.unshift(conv);
-          }
-        }),
-      );
     };
 
     const handleTypingUpdate = (data: {
@@ -322,7 +285,6 @@ export function useChatSocket({
     };
 
     socket.on("chat:new_message", handleNewMessage);
-    socket.on("chat:conversation_updated", handleConversationUpdated);
     socket.on("chat:typing_update", handleTypingUpdate);
     socket.on("chat:reaction_updated", handleReactionUpdated);
     socket.on("chat:message_deleted", handleMessageDeleted);
@@ -331,7 +293,6 @@ export function useChatSocket({
 
     return () => {
       socket.off("chat:new_message", handleNewMessage);
-      socket.off("chat:conversation_updated", handleConversationUpdated);
       socket.off("chat:typing_update", handleTypingUpdate);
       socket.off("chat:reaction_updated", handleReactionUpdated);
       socket.off("chat:message_deleted", handleMessageDeleted);

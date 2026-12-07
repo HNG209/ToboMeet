@@ -1,22 +1,44 @@
+import { useCallback } from "react";
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "../lib/redux/store";
 import { roomsApi } from "../lib/redux/api/roomsApi";
+import { RoomResponse } from "@tobomeet/shared/types";
 
 export function useRoomCacheManager() {
   const dispatch = useDispatch<AppDispatch>();
 
   /**
+   * Thêm hoặc cập nhật một phòng trong danh sách phòng của tôi (getMyRooms)
+   * Sử dụng khi: Tạo phòng mới hoặc tham gia phòng mới từ thiết bị khác
+   */
+  const addRoomToMyList = useCallback((newRoom: RoomResponse) => {
+    if (!newRoom?._id) return;
+    dispatch(
+      roomsApi.util.updateQueryData("getMyRooms", undefined, (draft) => {
+        const existingIndex = draft.findIndex(
+          (room: any) => room._id === newRoom._id,
+        );
+        if (existingIndex !== -1) {
+          draft[existingIndex] = newRoom;
+        } else {
+          draft.unshift(newRoom);
+        }
+      }),
+    );
+  }, [dispatch]);
+
+  /**
    * Xóa một phòng khỏi danh sách phòng của tôi (getMyRooms)
    * Sử dụng khi: Người dùng bị kick, hoặc phòng bị giải tán
    */
-  const removeRoomFromMyList = (roomId: string) => {
+  const removeRoomFromMyList = useCallback((roomId: string) => {
     dispatch(
       roomsApi.util.updateQueryData("getMyRooms", undefined, (draft) => {
         // Lọc bỏ phòng có ID trùng với roomIdToRemove
         return draft.filter((room: any) => room._id !== roomId);
       }),
     );
-  };
+  }, [dispatch]);
 
   /**
    * Xóa một thành viên khỏi danh sách thành viên của phòng (getRoomMembers)
@@ -74,11 +96,12 @@ export function useRoomCacheManager() {
   /**
    * Làm mới dữ liệu của một phòng cụ thể (kèm thành viên, kênh thuộc phòng đó)
    */
-  const invalidateRoom = (roomId: string) => {
+  const invalidateRoom = useCallback((roomId: string) => {
     dispatch(roomsApi.util.invalidateTags([{ type: "Room", id: roomId }]));
-  };
+  }, [dispatch]);
 
   return {
+    addRoomToMyList,
     removeRoomFromMyList,
     removeMemberFromRoomCache,
     addMemberToRoomCache,

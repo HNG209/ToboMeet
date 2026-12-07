@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { RefreshCw } from "lucide-react";
 import SettingsDialog from "@/components/dashboard/SettingsDialog";
 import { useSocket } from "@/hooks/useSocket";
-import { useCalendarSocketEvents } from "@/hooks/socket/useCalendarSocketEvents";
 import { useGetMeQuery } from "@/lib/redux/api/usersApi";
 
 // Modularized Calendar Components
@@ -108,11 +107,7 @@ export default function CalendarView() {
     }
   }, [selectedEvent, triggerRsvpQuery]);
 
-  // Mount and Socket Effects
-  // Sử dụng hook quản lý socket và cache cho Calendar
-  useCalendarSocketEvents();
-
-  // Mount and RSVP Socket Effects
+  // Mount and Calendar Detail Modal Sync Effects (cache toàn cục đã được xử lý bởi GlobalSocketListeners)
   useEffect(() => {
     setMounted(true);
 
@@ -128,10 +123,63 @@ export default function CalendarView() {
           triggerRsvpQuery(data.eventId);
         }
       };
+
+      const handleEventUpdated = (data: {
+        eventId: string;
+        event?: CalendarEvent;
+      }) => {
+        if (
+          selectedEventRef.current &&
+          selectedEventRef.current._id === data?.eventId &&
+          data?.event
+        ) {
+          setSelectedEvent((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...data.event,
+                  startDate: prev.isOccurrence
+                    ? prev.startDate
+                    : data.event!.startDate,
+                  endDate: prev.isOccurrence
+                    ? prev.endDate
+                    : data.event!.endDate,
+                }
+              : prev,
+          );
+        }
+      };
+
+      const handleEventDeleted = (data: {
+        eventId: string;
+        deleteType?: "single" | "all";
+        occurrenceDate?: string;
+      }) => {
+        const current = selectedEventRef.current;
+        if (!current || current._id !== data?.eventId) return;
+
+        const cleanDate = data.occurrenceDate?.substring(0, 10);
+        const matchesOccurrence =
+          data.deleteType !== "single" ||
+          !cleanDate ||
+          current.occurrenceDate === cleanDate ||
+          current.startDate?.startsWith(cleanDate);
+
+        if (matchesOccurrence) {
+          setShowDetailPopup(false);
+          setSelectedEvent(null);
+          setShowDeleteConfirmModal(false);
+        }
+      };
+
       socket.on("rsvp_updated", handleRsvp);
+      socket.on("calendar_event_updated", handleEventUpdated);
+      socket.on("calendar_event_deleted", handleEventDeleted);
 
       return () => {
         socket.off("rsvp_updated", handleRsvp);
+        socket.off("calendar_event_updated", handleEventUpdated);
+        socket.off("calendar_event_deleted", handleEventDeleted);
       };
     }
   }, [socket, triggerRsvpQuery]);

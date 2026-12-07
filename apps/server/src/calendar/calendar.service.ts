@@ -288,26 +288,18 @@ export class CalendarService {
           console.error("Lỗi khi phát thông báo lịch kênh mới:", err);
         }
       }
-
-      // Chỉ emit cho các thành viên trong phòng họp kênh
-      if (acceptedUserIds.length > 0) {
-        for (const memberId of acceptedUserIds) {
-          this.appGateway.server
-            .to(`user_${memberId}`)
-            .emit("calendar_event_created", eventWithHost);
-        }
-      }
     } else if (data.channelId) {
       this.appGateway.server
         .to(data.channelId)
         .emit("channel_calendar_event_created", eventWithHost);
+    }
 
-      if (acceptedUserIds.length > 0) {
-        for (const memberId of acceptedUserIds) {
-          this.appGateway.server
-            .to(`user_${memberId}`)
-            .emit("calendar_event_created", eventWithHost);
-        }
+    // Luôn đồng bộ sự kiện vừa tạo (cả lịch cá nhân lẫn lịch kênh) sang tất cả thiết bị của người tạo / người đã chấp nhận
+    if (acceptedUserIds.length > 0) {
+      for (const memberId of acceptedUserIds) {
+        this.appGateway.server
+          .to(`user_${memberId}`)
+          .emit("calendar_event_created", eventWithHost);
       }
     }
 
@@ -1173,10 +1165,51 @@ export class CalendarService {
         );
       });
 
-    // Emit Realtime cho host
-    this.appGateway.server
-      .to(`user_${updatedEvent.hostId}`)
-      .emit("rsvp_updated", { eventId, userId, status });
+    // Đồng bộ lịch sang tất cả thiết bị khác của chính người phản hồi RSVP
+    if (status === "ACCEPTED") {
+      const hostUser = await this.userModel
+        .findOne({ supabaseId: updatedEvent.hostId })
+        .select("email displayName avatarUrl")
+        .lean()
+        .exec();
+
+      const updatedEventWithHost = {
+        ...updatedEvent.toObject(),
+        _id: updatedEvent._id.toString(),
+        hostEmail: hostUser?.email || "",
+        hostDisplayName:
+          hostUser?.displayName ||
+          hostUser?.email?.split("@")[0] ||
+          "Người tổ chức",
+        hostAvatarUrl: hostUser?.avatarUrl || "",
+      };
+
+      this.appGateway.server
+        .to(`user_${userId}`)
+        .emit("calendar_event_created", updatedEventWithHost);
+    } else if (status === "DECLINED") {
+      this.appGateway.server
+        .to(`user_${userId}`)
+        .emit("calendar_event_deleted", {
+          eventId,
+          deleteType: "all",
+        });
+    }
+
+    // Emit Realtime cho host, chính userId (các thiết bị khác) và các thành viên đã chấp nhận
+    const rsvpTargetUsers = Array.from(
+      new Set([
+        updatedEvent.hostId,
+        userId,
+        ...(updatedEvent.acceptedUserIds || []),
+      ]),
+    ).filter(Boolean);
+
+    for (const uid of rsvpTargetUsers) {
+      this.appGateway.server
+        .to(`user_${uid}`)
+        .emit("rsvp_updated", { eventId, userId, status });
+    }
 
     // Nếu sự kiện gắn với room, emit cho room để News Feed cập nhật ngay
     if (updatedEvent.roomId) {
@@ -1400,6 +1433,26 @@ export class CalendarService {
       },
     });
 
+    // Đính kèm thông tin host để không làm mất hostDisplayName/hostEmail trong cache FE
+    const eventHostUser =
+      event.hostId === userId
+        ? hostUser
+        : await this.userModel
+            .findOne({ supabaseId: event.hostId })
+            .select("displayName email avatarUrl")
+            .lean()
+            .exec();
+    const updatedEventWithHost = {
+      ...updatedEvent.toObject(),
+      _id: updatedEvent._id.toString(),
+      hostEmail: eventHostUser?.email || "",
+      hostDisplayName:
+        eventHostUser?.displayName ||
+        eventHostUser?.email?.split("@")[0] ||
+        "Người tổ chức",
+      hostAvatarUrl: eventHostUser?.avatarUrl || "",
+    };
+
     // Chỉ gửi realtime cập nhật lịch cho host và những người đã chấp nhận
     // KHÔNG gửi calendar_event_updated cho newInviteeIds vì họ chưa đồng ý lời mời
     const targetUserIds = Array.from(
@@ -1415,7 +1468,14 @@ export class CalendarService {
         .emit("calendar_event_updated", {
           eventId,
           updateType: "all",
-          event: updatedEvent,
+          event: updatedEventWithHost,
+        });
+      this.appGateway.server
+        .to(`user_${uid}`)
+        .emit("rsvp_updated", {
+          eventId,
+          userId,
+          status: "PENDING",
         });
     }
 
@@ -1513,7 +1573,7 @@ export class CalendarService {
       ]),
     ).filter(Boolean);
 
-    // Phát socket cập nhật sự kiện cho host và các thành viên còn lại
+    // Phát socket cập nhật sự kiện và RSVP cho host và các thành viên còn lại
     for (const uid of targetUserIds) {
       this.appGateway.server
         .to(`user_${uid}`)
@@ -1522,15 +1582,23 @@ export class CalendarService {
           updateType: "all",
           event: updatedEvent,
         });
+      if (uid !== event.hostId) {
+        this.appGateway.server
+          .to(`user_${uid}`)
+          .emit("rsvp_updated", { eventId, userId, status: "DECLINED" });
+      }
     }
 
-    // Xóa sự kiện khỏi lịch trên các thiết bị khác của người vừa rời đi
+    // Xóa sự kiện khỏi lịch và đồng bộ RSVP trên các thiết bị khác của người vừa rời đi
     this.appGateway.server
       .to(`user_${userId}`)
       .emit("calendar_event_deleted", {
         eventId,
         deleteType: "all",
       });
+    this.appGateway.server
+      .to(`user_${userId}`)
+      .emit("rsvp_updated", { eventId, userId, status: "DECLINED" });
 
     return { success: true, message: "Left calendar event successfully" };
   }

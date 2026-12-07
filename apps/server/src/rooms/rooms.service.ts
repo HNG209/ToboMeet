@@ -80,7 +80,12 @@ export class RoomsService {
       },
     });
 
-    return mapToRoomResponse(room);
+    const roomResponse = mapToRoomResponse(room, userId);
+
+    // Đồng bộ phòng vừa tạo sang tất cả thiết bị khác của chính người tạo
+    this.roomsGateway.notifyUserRoomSynced(userId, roomResponse, "created");
+
+    return roomResponse;
   }
 
   /**
@@ -384,7 +389,12 @@ export class RoomsService {
       member: newMemberPayload,
     });
 
-    return mapToRoomResponse(room);
+    const roomResponse = mapToRoomResponse(room, userId);
+
+    // Đồng bộ phòng vừa tham gia sang tất cả thiết bị khác của chính người dùng
+    this.roomsGateway.notifyUserRoomSynced(userId, roomResponse, "joined");
+
+    return roomResponse;
   }
 
   /**
@@ -427,6 +437,14 @@ export class RoomsService {
         room.status = "disbanded";
         room.isDeleted = true;
         await room.save();
+
+        // Đồng bộ giải tán phòng sang tất cả thiết bị khác của chủ phòng
+        this.roomsGateway.notifyUserRoomRemoved(
+          userId,
+          roomId,
+          "disbanded",
+          room.name,
+        );
         return;
       }
 
@@ -471,13 +489,16 @@ export class RoomsService {
     room.markModified("members");
     await room.save();
 
-    // Phát tín hiệu realtime
+    // Phát tín hiệu realtime cho các thành viên còn lại trong phòng
     this.roomsGateway.notifyRoomUpdated(roomId, {
       type: "member_left",
       leftUserId: userId,
       newOwnerId: newOwnerId || null,
       roomId,
     });
+
+    // Đồng bộ rời phòng sang tất cả thiết bị khác của chính người rời đi
+    this.roomsGateway.notifyUserRoomRemoved(userId, roomId, "left", room.name);
   }
 
   /**
@@ -494,6 +515,14 @@ export class RoomsService {
     room.status = "disbanded";
     room.isDeleted = true;
     await room.save();
+
+    // Đồng bộ giải tán phòng sang tất cả thiết bị khác của chính chủ phòng
+    this.roomsGateway.notifyUserRoomRemoved(
+      userId,
+      roomId,
+      "disbanded",
+      room.name,
+    );
 
     // Tạo thông báo cho tất cả thành viên trong phòng (async)
     this.eventEmitter.emit("notification.room_disbanded", {
