@@ -6,12 +6,18 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Redis from "ioredis";
+import * as crypto from "crypto";
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   private client: Redis | null = null;
   private isConnected = false;
+  /** Fallback lock trong bộ nhớ khi Redis chưa sẵn sàng */
+  private readonly localLocks = new Map<
+    string,
+    { token: string; expiresAt: number }
+  >();
 
   constructor(private readonly configService: ConfigService) {}
 
@@ -215,6 +221,67 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     } catch (err: any) {
       this.logger.warn(`[Redis] expire error for ${key}: ${err.message}`);
       return false;
+    }
+  }
+
+  /**
+   * Giữ distributed lock nguyên tử theo key (SET NX PX), có fallback in-memory khi Redis tắt.
+   */
+  async acquireLock(
+    key: string,
+    ttlMs = 6000,
+    waitTimeoutMs = 5000,
+    retryIntervalMs = 50,
+  ): Promise<string | null> {
+    const token = crypto.randomUUID();
+    const deadline = Date.now() + waitTimeoutMs;
+
+    while (true) {
+      if (this.isReady && this.client) {
+        try {
+          const res = await this.client.set(key, token, "PX", ttlMs, "NX");
+          if (res === "OK") return token;
+        } catch (err: any) {
+          this.logger.warn(`[Redis] acquireLock error for ${key}: ${err.message}`);
+          return null;
+        }
+      } else {
+        const now = Date.now();
+        const existing = this.localLocks.get(key);
+        if (!existing || existing.expiresAt <= now) {
+          this.localLocks.set(key, { token, expiresAt: now + ttlMs });
+          return token;
+        }
+      }
+
+      if (Date.now() >= deadline) {
+        return null;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, retryIntervalMs));
+    }
+  }
+
+  /**
+   * Giải phóng distributed lock an toàn (chỉ xóa nếu đúng chủ sở hữu token).
+   */
+  async releaseLock(key: string, token: string | null): Promise<void> {
+    if (!token) return;
+
+    if (this.isReady && this.client) {
+      try {
+        const lua =
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
+        await this.client.eval(lua, 1, key, token);
+        return;
+      } catch (err: any) {
+        this.logger.warn(`[Redis] releaseLock error for ${key}: ${err.message}`);
+      }
+    }
+
+    const existing = this.localLocks.get(key);
+    if (existing?.token === token) {
+      this.localLocks.delete(key);
     }
   }
 }

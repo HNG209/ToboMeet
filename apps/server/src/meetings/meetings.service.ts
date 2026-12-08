@@ -35,6 +35,7 @@ import {
   MeetingSessionDocument,
 } from "./schemas/meeting-session.schema";
 import { Attendance, AttendanceDocument } from "./schemas/attendance.schema";
+import { RedisService } from "../redis/redis.service";
 
 @Injectable()
 export class MeetingsService {
@@ -45,6 +46,7 @@ export class MeetingsService {
   constructor(
     private eventEmitter: EventEmitter2,
     private readonly r2StorageService: R2StorageService,
+    private readonly redisService: RedisService,
     @InjectModel(Meeting.name) private meetingModel: Model<MeetingDocument>,
     @InjectModel(MeetingSession.name)
     private sessionModel: Model<MeetingSessionDocument>,
@@ -76,6 +78,63 @@ export class MeetingsService {
     }
   }
 
+  /**
+   * Lấy hoặc tạo mới session ongoing an toàn trước race condition (E11000).
+   */
+  private async findOrCreateOngoingSession(meetingCode: string): Promise<string> {
+    const existing = await this.sessionModel
+      .findOne({ meetingCode, status: "ongoing" })
+      .select("_id")
+      .lean()
+      .exec();
+    if (existing) return existing._id.toString();
+
+    try {
+      const created = await this.sessionModel.create({
+        meetingCode,
+        status: "ongoing",
+      });
+      return created._id.toString();
+    } catch {
+      const fallback = await this.sessionModel
+        .findOne({ meetingCode, status: "ongoing" })
+        .select("_id")
+        .lean()
+        .exec();
+      if (fallback) return fallback._id.toString();
+      throw new AppException(ErrorCode.SERVER_ERROR);
+    }
+  }
+
+  /**
+   * Tính role và quyền start đồng bộ từ meeting + roomDoc đã tải sẵn (tránh query lặp DB).
+   */
+  private computeRoleFromDocs(
+    meeting: Pick<Meeting, "type" | "ownerId" | "roomId" | "channelId">,
+    userId: string,
+    roomDoc?: any,
+  ): { role: string; hasAdminPowers: boolean; canStart: boolean } {
+    if (meeting.type === "personal") {
+      const isOwner = meeting.ownerId === userId;
+      return {
+        role: isOwner ? "owner" : "guest",
+        hasAdminPowers: isOwner,
+        canStart: isOwner,
+      };
+    }
+
+    if (!meeting.roomId || !meeting.channelId || !roomDoc) {
+      return { role: "guest", hasAdminPowers: false, canStart: false };
+    }
+
+    const role = this.getUserRoleInChannel(roomDoc, meeting.channelId, userId);
+    return {
+      role,
+      hasAdminPowers: role === "owner" || role === "admin",
+      canStart: role === "owner" || role === "admin" || role === "member",
+    };
+  }
+
   async joinMeeting(
     meetingCode: string,
     userId: string,
@@ -102,13 +161,15 @@ export class MeetingsService {
       throw new AppException(ErrorCode.SERVER_ERROR);
     }
 
-    const [meeting, user] = await Promise.all([
-      this.meetingModel.findOne({ meetingCode }).exec(),
+    // Đợt 1: Tải song song meeting, user và kiểm tra trạng thái phòng LiveKit
+    const [meeting, user, initialLivekitRoom] = await Promise.all([
+      this.meetingModel.findOne({ meetingCode }).lean().exec(),
       this.userModel
         .findOne({ supabaseId: userId })
         .select("displayName avatarUrl")
         .lean()
         .exec(),
+      this.isRoomActive(meetingCode),
     ]);
 
     if (!meeting) {
@@ -117,222 +178,236 @@ export class MeetingsService {
 
     const finalDisplayName = displayName || user?.displayName || "Người dùng ẩn danh";
     const avatarUrl = user?.avatarUrl || "";
+    let livekitRoom: LiveKitRoom | null = initialLivekitRoom;
 
-    // Kiểm tra phòng LiveKit có đang active không
-    let livekitRoom = await this.isRoomActive(meeting.meetingCode);
-    const hasActiveBreakout = await this.hasActiveBreakoutRooms(meeting.meetingCode);
-    let humanParticipantsCount = 0;
-    let participants: any[] = [];
+    // Đợt 2: Tải song song thông tin phòng/chủ phòng (1 lần duy nhất), participants và ongoing session
+    const [roomDoc, ownerUser, initialParticipants, initialOngoingSession] =
+      await Promise.all([
+        meeting.type === "channel" && meeting.roomId
+          ? this.roomModel
+              .findById(meeting.roomId)
+              .select("name ownerId channels members")
+              .lean()
+              .exec()
+          : Promise.resolve(null),
+        meeting.type === "personal" && meeting.ownerId
+          ? meeting.ownerId === userId
+            ? Promise.resolve(user)
+            : this.userModel
+                .findOne({ supabaseId: meeting.ownerId })
+                .select("displayName")
+                .lean()
+                .exec()
+          : Promise.resolve(null),
+        livekitRoom && this.livekitRoomService
+          ? this.livekitRoomService
+              .listParticipants(meeting.meetingCode)
+              .catch(() => [])
+          : Promise.resolve([]),
+        livekitRoom
+          ? this.sessionModel
+              .findOne({ meetingCode: meeting.meetingCode, status: "ongoing" })
+              .select("_id")
+              .lean()
+              .exec()
+          : Promise.resolve(null),
+      ]);
 
-    if (livekitRoom && this.livekitRoomService) {
-      try {
-        participants =
-          (await this.livekitRoomService.listParticipants(meeting.meetingCode)) || [];
-      } catch (e) {
-        participants = [];
-      }
+    const participants: any[] = initialParticipants || [];
 
-      const isAgentParticipant = (p: any) => {
-        const id = p.identity || "";
-        const name = p.name || "";
-        return (
-          id.startsWith("EG_") ||
-          id.startsWith("agent-") ||
-          id.includes(this.STT_AGENT_NAME) ||
-          name.includes(this.STT_AGENT_NAME) ||
-          p.kind === 2 ||
-          Boolean(p.isAgent)
-        );
-      };
-      humanParticipantsCount = participants.filter(
-        (p) => !isAgentParticipant(p) && !this.isWaitingParticipant(p),
-      ).length;
-      const hasAgent = participants.some((p) => isAgentParticipant(p));
-
-      // Nếu tất cả người dùng đã thoát nhưng Agent vẫn còn trong phòng
-      // (Bỏ qua nếu phòng đang có breakout hoạt động hoặc user đang quay về từ breakout)
-      if (
-        humanParticipantsCount === 0 &&
-        hasAgent &&
-        !hasActiveBreakout &&
-        !isReturningFromBreakout
-      ) {
-        throw new AppException(ErrorCode.MEETING_CLOSING);
-      }
-
-      // Nếu phòng LiveKit không còn ai, kết thúc session cũ và dọn phòng
-      // (KHÔNG đóng phòng nếu đang có breakout hoạt động hoặc user đang quay về từ breakout)
-      if (
-        humanParticipantsCount === 0 &&
-        !hasAgent &&
-        !hasActiveBreakout &&
-        !isReturningFromBreakout
-      ) {
-        await this.endMeetingByCode(meeting.meetingCode);
-        await this.forceDeleteLiveKitRoom(meeting.meetingCode);
-        livekitRoom = null;
-        participants = [];
-      }
-    }
-
-    // Nếu phòng chính trên LiveKit bị hết timeout trong lúc mọi người ở breakout,
-    // nhưng session trong MongoDB vẫn đang ongoing -> cho phép khôi phục lại phòng chính mà không tạo session mới
-    const existingOngoingSession =
-      !livekitRoom && (isReturningFromBreakout || hasActiveBreakout)
-        ? await this.sessionModel.findOne({
-          meetingCode: meeting.meetingCode,
-          status: "ongoing",
-        })
-        : null;
-
-    const isRestoringMainRoomForBreakout = Boolean(existingOngoingSession);
-    const isMeetingStarting = !livekitRoom && !isRestoringMainRoomForBreakout;
-
-    if (isMeetingStarting) {
-      // Không cho phép start → chặn (người lạ / refresh người cuối)
-      if (!allowStart) {
-        throw new AppException(ErrorCode.MEETING_NOT_STARTED_OR_ENDED);
-      }
-
-      // Cho phép start → kiểm tra quyền
-      const { canStart } = await this.canStartMeeting(meetingCode, userId);
-      if (!canStart) {
-        throw new AppException(ErrorCode.INVALID_PERMISSION);
-      }
-    }
-
-    // Chặn user đang join ở thiết bị khác và kiểm tra phòng họp đã đầy
-    let isSwitchingFromJoined = false;
-    if (livekitRoom && this.livekitRoomService && participants.length > 0) {
-      try {
-        const existingParticipant = participants.find((p) => p.identity === userId);
-        const isAlreadyInThisRoom = Boolean(existingParticipant);
-
-        if (isAlreadyInThisRoom && !forceSwitch) {
-          throw new AppException(ErrorCode.ALREADY_IN_MEETING);
-        }
-
-        // Nếu người dùng đang chuyển thiết bị từ trạng thái đã vào phòng (không phải đang chờ duyệt) -> bỏ qua phòng chờ
-        if (isAlreadyInThisRoom && forceSwitch && !this.isWaitingParticipant(existingParticipant)) {
-          isSwitchingFromJoined = true;
-        }
-
-        // Lọc người tham gia thực tế (loại trừ STT agent bot)
-        const humanParticipants = participants.filter(
-          (p) =>
-            !p.identity?.startsWith("agent-") &&
-            !p.identity?.includes(this.STT_AGENT_NAME) &&
-            !p.name?.includes(this.STT_AGENT_NAME) &&
-            p.kind !== 2,
-        );
-
-        // Giới hạn tối đa 100 người trong 1 meeting
-        if (!isAlreadyInThisRoom && humanParticipants.length >= 100) {
-          throw new AppException(ErrorCode.MEETING_FULL);
-        }
-      } catch (error) {
-        if (error instanceof AppException) throw error;
-      }
-    }
-
-    // Quản lý Session
-    let currentSessionId = "";
-    if (isMeetingStarting) {
-      // Trước khi tạo session mới, kết thúc toàn bộ session ongoing cũ còn treo
-      await this.sessionModel.updateMany(
-        { meetingCode: meeting.meetingCode, status: "ongoing" },
-        { $set: { status: "ended", endedAt: new Date() } },
-      );
-
-      try {
-        const newSession = await this.sessionModel.create({
-          meetingCode: meeting.meetingCode,
-          status: "ongoing",
-        });
-        currentSessionId = newSession._id.toString();
-      } catch (error) {
-        const ongoing = await this.sessionModel.findOne({
-          meetingCode: meeting.meetingCode,
-          status: "ongoing",
-        });
-        if (ongoing) currentSessionId = ongoing._id.toString();
-      }
-    } else {
-      // Cuộc họp đang diễn ra, tìm session ongoing hoặc tạo mới nếu thiếu
-      let ongoing = await this.sessionModel.findOne({
-        meetingCode: meeting.meetingCode,
-        status: "ongoing",
-      });
-      if (!ongoing) {
-        ongoing = await this.sessionModel.create({
-          meetingCode: meeting.meetingCode,
-          status: "ongoing",
-        });
-      }
-      currentSessionId = ongoing._id.toString();
-    }
-
-    // Xác định tên phòng/kênh và người tạo
+    // Tính tên phòng/kênh và quyền tham gia ngay từ dữ liệu đã tải
     let channelName: string | undefined;
     let ownerName: string | undefined;
     let roomTitle = "";
 
     if (meeting.type === "personal") {
       if (meeting.ownerId) {
-        const ownerUser = await this.userModel
-          .findOne({ supabaseId: meeting.ownerId })
-          .select("displayName")
-          .lean()
-          .exec();
         ownerName = ownerUser?.displayName || "Người dùng";
       }
-      roomTitle = ownerName ? `Cuộc họp cá nhân của ${ownerName}` : "Cuộc họp cá nhân";
+      roomTitle = ownerName
+        ? `Cuộc họp cá nhân của ${ownerName}`
+        : "Cuộc họp cá nhân";
     } else if (meeting.type === "channel") {
-      if (meeting.roomId) {
-        const roomDoc = await this.roomModel
-          .findById(meeting.roomId)
-          .select("name channels")
-          .lean()
-          .exec();
-        if (roomDoc) {
-          const channel = roomDoc.channels?.find(
-            (c: any) => c._id?.toString() === meeting.channelId?.toString(),
-          );
-          channelName = channel?.name || roomDoc.name || "Kênh";
-        }
+      if (roomDoc) {
+        const channel = roomDoc.channels?.find(
+          (c: any) => c._id?.toString() === meeting.channelId?.toString(),
+        );
+        channelName = channel?.name || roomDoc.name || "Kênh";
       }
       roomTitle = channelName || "Cuộc họp kênh";
     }
 
-    // Eager create LiveKit room nếu chưa có
-    if (!livekitRoom && this.livekitRoomService) {
-      try {
-        livekitRoom = await this.livekitRoomService.createRoom({
-          name: meeting.meetingCode,
-          emptyTimeout: 5 * 60,
-          departureTimeout: 5 * 60,
-          metadata: JSON.stringify({
-            roomName: roomTitle,
-            roomType: "main",
-            meetingType: meeting.type === "personal" ? "personal" : "channel",
-            sessionId: currentSessionId,
-            isWaitingRoomEnabled: false,
-            isChatEnabled: true,
-            approvalPermission: "admin_only",
-            isE2EE: Boolean(isE2EE),
-            channelName,
-            ownerName,
-          } as MainRoomMetadata),
-        });
+    const { role, hasAdminPowers, canStart } = this.computeRoleFromDocs(
+      meeting,
+      userId,
+      roomDoc,
+    );
 
-        if (!isE2EE) {
-          await this.dispatchSttAgent(meeting.meetingCode, currentSessionId);
+    const isAgentParticipant = (p: any) => {
+      const id = p.identity || "";
+      const name = p.name || "";
+      return (
+        id.startsWith("EG_") ||
+        id.startsWith("agent-") ||
+        id.includes(this.STT_AGENT_NAME) ||
+        name.includes(this.STT_AGENT_NAME) ||
+        p.kind === 2 ||
+        Boolean(p.isAgent)
+      );
+    };
+
+    let hasAgent = false;
+    let isSwitchingFromJoined = false;
+
+    if (livekitRoom && this.livekitRoomService && participants.length > 0) {
+      const humanParticipantsCount = participants.filter(
+        (p) => !isAgentParticipant(p) && !this.isWaitingParticipant(p),
+      ).length;
+      hasAgent = participants.some((p) => isAgentParticipant(p));
+
+      // Chỉ kiểm tra breakout khi còn mỗi Agent trong phòng (không gọi thừa ở luồng join thường)
+      if (
+        humanParticipantsCount === 0 &&
+        hasAgent &&
+        !isReturningFromBreakout
+      ) {
+        const hasActiveBreakout = await this.hasActiveBreakoutRooms(
+          meeting.meetingCode,
+          livekitRoom,
+        );
+        if (!hasActiveBreakout) {
+          throw new AppException(ErrorCode.MEETING_CLOSING);
         }
-      } catch (e) {
-        console.error("Lỗi tạo phòng LiveKit:", e);
       }
-    } else if (livekitRoom) {
-      // Đảm bảo STT agent luôn có mặt trong phòng khi có người tham gia (trừ khi là phòng E2EE)
+
+      // Chặn user đang join ở thiết bị khác và kiểm tra phòng đầy
+      const existingParticipant = participants.find((p) => p.identity === userId);
+      const isAlreadyInThisRoom = Boolean(existingParticipant);
+
+      if (isAlreadyInThisRoom && !forceSwitch) {
+        throw new AppException(ErrorCode.ALREADY_IN_MEETING);
+      }
+
+      if (
+        isAlreadyInThisRoom &&
+        forceSwitch &&
+        !this.isWaitingParticipant(existingParticipant)
+      ) {
+        isSwitchingFromJoined = true;
+      }
+
+      const nonAgentParticipants = participants.filter(
+        (p) => !isAgentParticipant(p),
+      );
+      if (!isAlreadyInThisRoom && nonAgentParticipants.length >= 100) {
+        throw new AppException(ErrorCode.MEETING_FULL);
+      }
+    }
+
+    // Quản lý Session & Khởi tạo phòng LiveKit (bọc Redis Lock khi cần tạo phòng mới để chống race condition)
+    let currentSessionId = initialOngoingSession?._id?.toString() || "";
+    let didStartNewMeeting = false;
+
+    if (!livekitRoom) {
+      const lockKey = `meeting:join-start-lock:${meeting.meetingCode}`;
+      const lockToken = await this.redisService.acquireLock(lockKey, 6000, 5000, 50);
+
+      try {
+        // Double-check sau khi giữ lock (phòng trường hợp request khác vừa tạo xong ngay trước đó)
+        livekitRoom = await this.isRoomActive(meeting.meetingCode);
+
+        if (!livekitRoom) {
+          const hasActiveBreakout = isReturningFromBreakout
+            ? true
+            : await this.hasActiveBreakoutRooms(meeting.meetingCode, null);
+
+          const existingOngoingSession = hasActiveBreakout
+            ? await this.sessionModel
+                .findOne({ meetingCode: meeting.meetingCode, status: "ongoing" })
+                .select("_id")
+                .lean()
+                .exec()
+            : null;
+
+          const isRestoringMainRoomForBreakout = Boolean(existingOngoingSession);
+          const isMeetingStarting = !isRestoringMainRoomForBreakout;
+
+          if (isMeetingStarting) {
+            if (!allowStart) {
+              throw new AppException(ErrorCode.MEETING_NOT_STARTED_OR_ENDED);
+            }
+            if (!canStart) {
+              throw new AppException(ErrorCode.INVALID_PERMISSION);
+            }
+
+            // Chỉ đóng session cũ còn treo khi chắc chắn đang nắm lock & chưa có phòng LiveKit
+            if (lockToken) {
+              await this.sessionModel.updateMany(
+                { meetingCode: meeting.meetingCode, status: "ongoing" },
+                { $set: { status: "ended", endedAt: new Date() } },
+              );
+            }
+
+            currentSessionId = await this.findOrCreateOngoingSession(
+              meeting.meetingCode,
+            );
+            didStartNewMeeting = true;
+          } else {
+            currentSessionId = existingOngoingSession!._id.toString();
+          }
+
+          if (this.livekitRoomService) {
+            try {
+              livekitRoom = await this.livekitRoomService.createRoom({
+                name: meeting.meetingCode,
+                emptyTimeout: 5 * 60,
+                departureTimeout: 5 * 60,
+                metadata: JSON.stringify({
+                  roomName: roomTitle,
+                  roomType: "main",
+                  meetingType:
+                    meeting.type === "personal" ? "personal" : "channel",
+                  sessionId: currentSessionId,
+                  isWaitingRoomEnabled: false,
+                  isChatEnabled: true,
+                  approvalPermission: "admin_only",
+                  isE2EE: Boolean(isE2EE),
+                  channelName,
+                  ownerName,
+                } as MainRoomMetadata),
+              });
+
+              // Chạy nền việc điều phối STT agent để không chặn tốc độ vào phòng
+              if (!isE2EE) {
+                this.dispatchSttAgent(
+                  meeting.meetingCode,
+                  currentSessionId,
+                ).catch((err) => {
+                  console.warn("Lỗi dispatch STT agent khi tạo phòng:", err?.message);
+                });
+              }
+            } catch (e) {
+              console.error("Lỗi tạo phòng LiveKit:", e);
+            }
+          }
+        } else {
+          // Request khác vừa tạo phòng xong trong lúc ta chờ lock -> dùng chung session hiện tại
+          currentSessionId = await this.findOrCreateOngoingSession(
+            meeting.meetingCode,
+          );
+        }
+      } finally {
+        await this.redisService.releaseLock(lockKey, lockToken);
+      }
+    } else {
+      // Cuộc họp đang diễn ra: lấy/tạo session an toàn nếu thiếu
+      if (!currentSessionId) {
+        currentSessionId = await this.findOrCreateOngoingSession(
+          meeting.meetingCode,
+        );
+      }
+
+      // Kiểm tra & bổ sung metadata còn thiếu (chỉ gọi updateRoomMetadata nếu thực sự thiếu)
       let roomIsE2EE = false;
       try {
         let meta: any = {};
@@ -361,14 +436,18 @@ export class MeetingsService {
 
         if (needsUpdate && this.livekitRoomService) {
           const newMetaStr = JSON.stringify(meta);
-          await this.livekitRoomService.updateRoomMetadata(meeting.meetingCode, newMetaStr);
+          await this.livekitRoomService.updateRoomMetadata(
+            meeting.meetingCode,
+            newMetaStr,
+          );
           livekitRoom.metadata = newMetaStr;
         }
       } catch (err) {
         console.warn("Lỗi kiểm tra/cập nhật metadata phòng:", err);
       }
 
-      if (!roomIsE2EE) {
+      // Chỉ chạy nền ensure STT agent nếu phòng không E2EE và chưa thấy Agent trong phòng
+      if (!roomIsE2EE && !hasAgent) {
         this.dispatchSttAgent(meeting.meetingCode, currentSessionId).catch((err) => {
           console.warn("Lỗi ensure STT agent khi join:", err?.message);
         });
@@ -376,36 +455,32 @@ export class MeetingsService {
     }
 
     // Thông báo status (chỉ khi start mới + là channel meeting)
-    if (isMeetingStarting && meeting.type === "channel" && meeting.channelId) {
+    if (didStartNewMeeting && meeting.type === "channel" && meeting.channelId) {
       this.meetingsGateway.notifyMeetingStatus(meeting.channelId, {
         isOngoing: true,
         meetingCode: meeting.meetingCode,
       });
     }
 
-    // Xác định role & quyền
-    const { role, hasAdminPowers } = await this.resolveParticipantRole(meeting, userId);
-
     // Waiting room logic (bỏ qua phòng chờ nếu được chỉ định hoặc đang chuyển thiết bị từ trạng thái đã vào phòng)
     const shouldSkipWaitingRoom = skipWaitingRoom || isSwitchingFromJoined;
     let isWaitingRoomEnabled = false;
-    if (livekitRoom?.metadata && !shouldSkipWaitingRoom) {
+    let isRoomE2EE = Boolean(isE2EE);
+
+    if (livekitRoom?.metadata) {
       try {
         const meta = JSON.parse(livekitRoom.metadata);
-        isWaitingRoomEnabled = meta.isWaitingRoomEnabled === true;
-      } catch { }
+        if (!shouldSkipWaitingRoom) {
+          isWaitingRoomEnabled = meta.isWaitingRoomEnabled === true;
+        }
+        if (typeof meta.isE2EE === "boolean") {
+          isRoomE2EE = meta.isE2EE;
+        }
+      } catch {}
     }
 
     const isWaiting = !shouldSkipWaitingRoom && isWaitingRoomEnabled && !hasAdminPowers;
     const participantStatus = isWaiting ? "waiting" : "joined";
-
-    let isRoomE2EE = Boolean(isE2EE);
-    if (livekitRoom?.metadata) {
-      try {
-        const parsed = JSON.parse(livekitRoom.metadata);
-        if (parsed.isE2EE) isRoomE2EE = true;
-      } catch { }
-    }
 
     const at = new AccessToken(apiKey, apiSecret, {
       identity: userId,
@@ -568,7 +643,10 @@ export class MeetingsService {
 
     // Kiểm tra phòng LiveKit thực tế có người tham gia hoặc đang có breakout hoạt động không
     const livekitRoom = await this.isRoomActive(meeting.meetingCode);
-    const hasActiveBreakout = await this.hasActiveBreakoutRooms(meeting.meetingCode);
+    const hasActiveBreakout = await this.hasActiveBreakoutRooms(
+      meeting.meetingCode,
+      livekitRoom,
+    );
     if (hasActiveBreakout) {
       return { canStart: false, reason: "ALREADY_ONGOING" };
     }
@@ -1324,7 +1402,10 @@ export class MeetingsService {
   /**
    * Kiểm tra xem phòng chính có đang có phiên breakout hoạt động hoặc phòng breakout con đang mở không
    */
-  async hasActiveBreakoutRooms(mainMeetingCode: string): Promise<boolean> {
+  async hasActiveBreakoutRooms(
+    mainMeetingCode: string,
+    existingMainRoom?: LiveKitRoom | null,
+  ): Promise<boolean> {
     if (
       !this.livekitRoomService ||
       !mainMeetingCode ||
@@ -1334,11 +1415,14 @@ export class MeetingsService {
     }
 
     try {
-      // 1. Kiểm tra metadata phòng chính nếu vẫn còn trên LiveKit
-      const mainRooms = await this.livekitRoomService.listRooms([mainMeetingCode]);
-      if (mainRooms && mainRooms.length > 0 && mainRooms[0].metadata) {
+      // 1. Kiểm tra metadata phòng chính nếu vẫn còn trên LiveKit (tái sử dụng nếu đã query sẵn)
+      const mainRoom =
+        existingMainRoom !== undefined
+          ? existingMainRoom
+          : (await this.livekitRoomService.listRooms([mainMeetingCode]))?.[0] || null;
+      if (mainRoom?.metadata) {
         try {
-          const meta: LivekitRoomMetadata = JSON.parse(mainRooms[0].metadata);
+          const meta: LivekitRoomMetadata = JSON.parse(mainRoom.metadata);
           if (
             meta.roomType === "main" &&
             meta.breakoutSession?.status === "active"
