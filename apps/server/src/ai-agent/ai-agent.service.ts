@@ -6,12 +6,18 @@ import { z } from "zod";
 import { CalendarService } from "../calendar/calendar.service";
 import { ChatAgentDto } from "./dto/chat-agent.dto";
 import { InjectModel } from "@nestjs/mongoose";
-import { Model } from "mongoose";
+import { Model, Types } from "mongoose";
 import {
   CalendarEvent,
   CalendarEventDocument,
 } from "../calendar/schemas/calendar-event.schema";
 import { User, UserDocument } from "../users/schemas/user.schema";
+import { Room, RoomDocument } from "../rooms/schemas/room.schema";
+import { Meeting, MeetingDocument } from "../meetings/schemas/meeting.schema";
+import {
+  MeetingSession,
+  MeetingSessionDocument,
+} from "../meetings/schemas/meeting-session.schema";
 import { VectorDbService } from "../vector-db/vector-db.service";
 
 /**
@@ -66,6 +72,12 @@ export class AiAgentService {
     private readonly calendarEventModel: Model<CalendarEventDocument>,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
+    @InjectModel(Room.name)
+    private readonly roomModel: Model<RoomDocument>,
+    @InjectModel(Meeting.name)
+    private readonly meetingModel: Model<MeetingDocument>,
+    @InjectModel(MeetingSession.name)
+    private readonly sessionModel: Model<MeetingSessionDocument>,
   ) {
     const apiKey =
       this.configService.get<string>("GOOGLE_GENERATIVE_AI_API_KEY") ||
@@ -83,6 +95,184 @@ export class AiAgentService {
     this.googleModel = google("gemini-2.5-flash");
   }
 
+  /**
+   * Xác định danh sách meetingCode hợp lệ theo quyền của userId (tôn trọng private channel & thành viên active).
+   * - Có scopeRoomId: chỉ giới hạn trong phòng đó.
+   * - Không có scopeRoomId: lấy tất cả phòng user tham gia + phòng họp cá nhân.
+   */
+  private async resolveAllowedMeetings(
+    userId: string,
+    scopeRoomId?: string,
+  ): Promise<{
+    scope: "room" | "global";
+    roomName?: string;
+    meetingCodes: string[];
+    metaByCode: Map<
+      string,
+      {
+        type: "channel" | "personal";
+        roomId?: string;
+        roomName?: string;
+        channelId?: string;
+        channelName?: string;
+      }
+    >;
+  }> {
+    const metaByCode = new Map<
+      string,
+      {
+        type: "channel" | "personal";
+        roomId?: string;
+        roomName?: string;
+        channelId?: string;
+        channelName?: string;
+      }
+    >();
+
+    const isActiveMember = (room: any) =>
+      room.ownerId === userId ||
+      (room.members || []).some(
+        (m: any) =>
+          m.userId === userId && (!m.status || m.status === "active"),
+      );
+
+    const getAccessibleChannels = (room: any) => {
+      const isOwner = room.ownerId === userId;
+      return (room.channels || []).filter(
+        (ch: any) =>
+          !ch.isPrivate ||
+          isOwner ||
+          (ch.members || []).some((m: any) => m.userId === userId),
+      );
+    };
+
+    const cleanRoomId = scopeRoomId?.trim();
+
+    if (cleanRoomId) {
+      if (!Types.ObjectId.isValid(cleanRoomId)) {
+        return { scope: "room", meetingCodes: [], metaByCode };
+      }
+
+      const room = await this.roomModel
+        .findOne({ _id: new Types.ObjectId(cleanRoomId), isDeleted: { $ne: true } })
+        .lean()
+        .exec();
+
+      if (!room || !isActiveMember(room)) {
+        return { scope: "room", meetingCodes: [], metaByCode };
+      }
+
+      const allowedChannels = getAccessibleChannels(room);
+      const channelNameMap = new Map<string, string>();
+      for (const ch of allowedChannels) {
+        if (ch._id) channelNameMap.set(ch._id.toString(), ch.name);
+      }
+      const allowedChannelIds = Array.from(channelNameMap.keys());
+      if (allowedChannelIds.length === 0) {
+        return { scope: "room", roomName: room.name, meetingCodes: [], metaByCode };
+      }
+
+      const meetings = await this.meetingModel
+        .find({
+          type: "channel",
+          roomId: room._id.toString(),
+          channelId: { $in: allowedChannelIds },
+        })
+        .select("meetingCode roomId channelId type")
+        .lean()
+        .exec();
+
+      for (const m of meetings) {
+        metaByCode.set(m.meetingCode, {
+          type: "channel",
+          roomId: m.roomId,
+          roomName: room.name,
+          channelId: m.channelId,
+          channelName: m.channelId ? channelNameMap.get(m.channelId) : undefined,
+        });
+      }
+
+      return {
+        scope: "room",
+        roomName: room.name,
+        meetingCodes: Array.from(metaByCode.keys()),
+        metaByCode,
+      };
+    }
+
+    // Toàn cục: lấy tất cả phòng của user + personal meeting
+    const rooms = await this.roomModel
+      .find({
+        isDeleted: { $ne: true },
+        status: { $nin: ["disbanded", "blocked"] },
+        $or: [
+          { ownerId: userId },
+          {
+            members: {
+              $elemMatch: {
+                userId,
+                $or: [{ status: "active" }, { status: { $exists: false } }],
+              },
+            },
+          },
+        ],
+      })
+      .select("_id name ownerId members channels")
+      .lean()
+      .exec();
+
+    const allowedRoomChannelKeys = new Set<string>();
+    const roomNameMap = new Map<string, string>();
+    const channelNameMap = new Map<string, string>();
+    const roomIds: string[] = [];
+
+    for (const room of rooms) {
+      const rId = room._id.toString();
+      roomIds.push(rId);
+      roomNameMap.set(rId, room.name);
+
+      for (const ch of getAccessibleChannels(room)) {
+        if (!ch._id) continue;
+        const cId = ch._id.toString();
+        allowedRoomChannelKeys.add(`${rId}:${cId}`);
+        channelNameMap.set(`${rId}:${cId}`, ch.name);
+      }
+    }
+
+    const meetingQueryOr: any[] = [{ type: "personal", ownerId: userId }];
+    if (roomIds.length > 0) {
+      meetingQueryOr.push({ type: "channel", roomId: { $in: roomIds } });
+    }
+
+    const meetings = await this.meetingModel
+      .find({ $or: meetingQueryOr })
+      .select("meetingCode type roomId channelId ownerId")
+      .lean()
+      .exec();
+
+    for (const m of meetings) {
+      if (m.type === "personal") {
+        metaByCode.set(m.meetingCode, { type: "personal" });
+      } else if (m.roomId && m.channelId) {
+        const key = `${m.roomId}:${m.channelId}`;
+        if (!allowedRoomChannelKeys.has(key)) continue;
+        metaByCode.set(m.meetingCode, {
+          type: "channel",
+          roomId: m.roomId,
+          roomName: roomNameMap.get(m.roomId),
+          channelId: m.channelId,
+          channelName: channelNameMap.get(key),
+        });
+      }
+    }
+
+    return {
+      scope: "global",
+      meetingCodes: Array.from(metaByCode.keys()),
+      metaByCode,
+    };
+  }
+
   async chat(
     userId: string,
     dto: ChatAgentDto,
@@ -94,13 +284,18 @@ export class AiAgentService {
       weekday: "long",
     });
 
-    const systemInstruction = `
-Bạn là Tobo Agent - Trợ lý AI thông minh chuyên nghiệp hỗ trợ quản lý lịch họp, tra cứu và điều phối thời gian trên nền tảng ToboMeet.
-Người dùng đang trò chuyện bằng tiếng Việt. Hãy giao tiếp tự nhiên, thân thiện, lịch thiệp và luôn chính xác.
+    const scopeNote = dto.context?.roomId
+      ? `Người dùng đang ở trong 1 phòng cụ thể -> tool "searchMeetingSessions" sẽ tự động giới hạn trong phòng này.`
+      : `Người dùng đang ở ngoài phòng -> tool "searchMeetingSessions" sẽ tìm trên tất cả các phòng người dùng có quyền truy cập.`;
 
-THÔNG TIN THỜI GIAN HIỆN TẠI CỦA HỆ THỐNG:
+    const systemInstruction = `
+Bạn là Tobo Agent - Trợ lý AI thông minh hỗ trợ quản lý lịch họp và tra cứu nội dung các phiên họp trên ToboMeet.
+Người dùng đang trò chuyện bằng tiếng Việt. Hãy giao tiếp tự nhiên, súc tích và chính xác.
+
+THÔNG TIN NGỮ CẢNH:
 - Mốc thời gian ISO: ${now.toISOString()}
-- Giờ địa phương Việt Nam (Asia/Ho_Chi_Minh, GMT+7): ${nowVnFormatted} (${dayOfWeek})
+- Giờ Việt Nam (GMT+7): ${nowVnFormatted} (${dayOfWeek})
+- Phạm vi tìm phiên họp: ${scopeNote}
 
 QUY TẮC VÀ NGUYÊN TẮC HOẠT ĐỘNG:
 
@@ -129,7 +324,11 @@ QUY TẮC VÀ NGUYÊN TẮC HOẠT ĐỘNG:
 4. KIỂM TRA LỊCH RẢNH / BẬN THEO THỜI GIAN:
    - Khi người dùng hỏi xem lịch có rảnh/bận không, hôm nay/ngày mai/tuần này có cuộc họp gì không theo khung thời gian, BẮT BUỘC gọi tool "checkCalendarAvailability".
 
-5. TẠO LỊCH KHI ĐƯỢC YÊU CẦU:
+5. TÌM KIẾM NỘI DUNG PHIÊN HỌP ĐÃ DIỄN RA (SEMANTIC SEARCH):
+   - Khi người dùng hỏi về nội dung đã thảo luận, quyết định, phân công, hoặc tìm lại một phiên họp đã diễn ra theo chủ đề/lời thoại, BẮT BUỘC gọi tool "searchMeetingSessions" (không nhầm với "semanticSearchCalendar" vốn dùng để tìm lịch hẹn).
+   - Khi trả lời, trích dẫn rõ phòng/kênh, thời gian phiên họp và mốc thời gian lời thoại liên quan. Nếu không khớp ý định, thông báo ngắn gọn.
+
+6. TẠO LỊCH KHI ĐƯỢC YÊU CẦU:
    - Khi người dùng yêu cầu tạo lịch mới hoặc lên lịch họp, hãy chuyển đổi thời gian sang ISO 8601 múi giờ +07:00 và gọi tool "createCalendarEvent".
    - Mặc định thời lượng là 60 phút nếu không nêu rõ. Căn cứ vào thời gian hiện tại (${nowVnFormatted}) để tính các mốc tương đối như "sáng mai", "chiều nay", "thứ Hai tới".
 
@@ -435,12 +634,192 @@ QUY TẮC VÀ NGUYÊN TẮC HOẠT ĐỘNG:
 
       searchCalendar: (tool as any)({
         description:
-          "Tìm kiếm các cuộc họp hoặc sự kiện theo ngữ nghĩa dựa trên tiêu đề và mô tả cuộc họp.",
+          "Tìm kiếm lịch hẹn theo ngữ nghĩa dựa trên tiêu đề và mô tả.",
         inputSchema: z.object({
-          keyword: z.string().describe("Từ khóa hoặc chủ đề cuộc họp cần tìm kiếm"),
+          keyword: z.string().describe("Từ khóa hoặc chủ đề lịch cần tìm"),
         }),
         execute: async (args: { keyword: string }) => {
           return tools.semanticSearchCalendar.execute({ query: args.keyword });
+        },
+      }),
+
+      searchMeetingSessions: (tool as any)({
+        description:
+          "Tìm kiếm nội dung các phiên họp đã diễn ra (biên bản thoại & tóm tắt) theo ngữ nghĩa. Tự động giới hạn trong phòng hiện tại hoặc các phòng người dùng tham gia.",
+        inputSchema: z.object({
+          query: z
+            .string()
+            .describe("Chủ đề, câu hỏi hoặc nội dung cần tìm trong phiên họp"),
+        }),
+        execute: async (args: { query: string }) => {
+          try {
+            const cleanQuery = (args.query || "").trim();
+            const resolved = await this.resolveAllowedMeetings(
+              userId,
+              dto.context?.roomId,
+            );
+
+            if (resolved.meetingCodes.length === 0) {
+              return {
+                success: true,
+                scope: resolved.scope,
+                roomName: resolved.roomName,
+                matchCount: 0,
+                sessions: [],
+                message:
+                  resolved.scope === "room"
+                    ? "Không tìm thấy phiên họp nào trong phòng hiện tại mà bạn có quyền truy cập."
+                    : "Bạn chưa có phiên họp nào có thể tra cứu.",
+              };
+            }
+
+            const MIN_SCORE = 0.45;
+            const grouped = new Map<
+              string,
+              {
+                score: number;
+                meetingCode: string;
+                snippets: Array<{
+                  startTime?: string;
+                  endTime?: string;
+                  speakers?: string[];
+                  text: string;
+                }>;
+              }
+            >();
+
+            // 1. Semantic search trên Pinecone trong phạm vi allowed meetingCodes
+            const queryVector =
+              await this.vectorDbService.generateEmbedding(cleanQuery);
+            const chunks =
+              await this.vectorDbService.searchTranscriptDocumentsByFilter({
+                meetingCodes: resolved.meetingCodes,
+                queryVector,
+                topK: 20,
+              });
+
+            for (const chunk of chunks) {
+              if (!chunk.sessionId || chunk.score < MIN_SCORE) continue;
+              const existing = grouped.get(chunk.sessionId);
+              const snippet = {
+                startTime: chunk.startTime,
+                endTime: chunk.endTime,
+                speakers: chunk.speakers,
+                text: chunk.text.slice(0, 350),
+              };
+              if (!existing) {
+                grouped.set(chunk.sessionId, {
+                  score: chunk.score,
+                  meetingCode: chunk.meetingCode,
+                  snippets: [snippet],
+                });
+              } else {
+                if (chunk.score > existing.score) existing.score = chunk.score;
+                if (existing.snippets.length < 2) {
+                  existing.snippets.push(snippet);
+                }
+              }
+            }
+
+            // 2. Fallback nhẹ theo tiêu đề/tóm tắt trong MongoDB (trong phạm vi allowed meetingCodes)
+            const escaped = cleanQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const regex = new RegExp(escaped, "i");
+            const summaryHits = await this.sessionModel
+              .find({
+                meetingCode: { $in: resolved.meetingCodes },
+                $or: [
+                  { "summary.title": regex },
+                  { "summary.overview": regex },
+                ],
+              })
+              .select("_id meetingCode summary")
+              .limit(5)
+              .lean()
+              .exec();
+
+            for (const hit of summaryHits) {
+              const sid = hit._id.toString();
+              if (!grouped.has(sid)) {
+                grouped.set(sid, {
+                  score: 0.6,
+                  meetingCode: hit.meetingCode,
+                  snippets: hit.summary?.overview
+                    ? [{ text: hit.summary.overview.slice(0, 300) }]
+                    : [],
+                });
+              }
+            }
+
+            if (grouped.size === 0) {
+              return {
+                success: true,
+                scope: resolved.scope,
+                roomName: resolved.roomName,
+                matchCount: 0,
+                sessions: [],
+                message: `Không tìm thấy phiên họp nào liên quan đến "${cleanQuery}".`,
+              };
+            }
+
+            const topEntries = Array.from(grouped.entries())
+              .sort((a, b) => b[1].score - a[1].score)
+              .slice(0, 5);
+
+            const validIds = topEntries
+              .map(([id]) => id)
+              .filter((id) => Types.ObjectId.isValid(id))
+              .map((id) => new Types.ObjectId(id));
+
+            const dbSessions = await this.sessionModel
+              .find({
+                _id: { $in: validIds },
+                meetingCode: { $in: resolved.meetingCodes },
+              })
+              .lean()
+              .exec();
+
+            const sessionMap = new Map<string, any>();
+            for (const s of dbSessions) {
+              sessionMap.set(s._id.toString(), s);
+            }
+
+            const results = topEntries
+              .map(([sid, data]) => {
+                const s = sessionMap.get(sid);
+                if (!s) return null;
+                const meta = resolved.metaByCode.get(s.meetingCode);
+                return {
+                  sessionId: sid,
+                  meetingCode: s.meetingCode,
+                  title: s.summary?.title || "Phiên họp",
+                  overview: s.summary?.overview || "",
+                  startedAt: formatVnTime(s.startedAt || s.createdAt),
+                  scopeType: meta?.type || "channel",
+                  roomId: meta?.roomId,
+                  roomName: meta?.roomName,
+                  channelId: meta?.channelId,
+                  channelName: meta?.channelName,
+                  similarityScore: Math.round(data.score * 100) / 100,
+                  snippets: data.snippets,
+                };
+              })
+              .filter(Boolean);
+
+            return {
+              success: true,
+              scope: resolved.scope,
+              roomName: resolved.roomName,
+              query: cleanQuery,
+              matchCount: results.length,
+              sessions: results,
+            };
+          } catch (error: any) {
+            return {
+              success: false,
+              error:
+                error?.message || "Lỗi khi tìm kiếm nội dung các phiên họp.",
+            };
+          }
         },
       }),
     };

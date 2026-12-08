@@ -18,6 +18,16 @@ export class ChatMessageItemDto {
   content: string;
 }
 
+export class AgentContextDto {
+  @IsOptional()
+  @IsString()
+  roomId?: string;
+
+  @IsOptional()
+  @IsString()
+  channelId?: string;
+}
+
 export class ChatAgentDto {
   @IsNotEmpty({ message: "Nội dung tin nhắn không được để trống" })
   @IsString({ message: "Nội dung tin nhắn phải là chuỗi ký tự" })
@@ -28,4 +38,9 @@ export class ChatAgentDto {
   @ValidateNested({ each: true })
   @Type(() => ChatMessageItemDto)
   history?: ChatMessageItemDto[];
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AgentContextDto)
+  context?: AgentContextDto;
 }

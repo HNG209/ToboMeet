@@ -9,6 +9,18 @@ export interface SemanticSearchResult {
   acceptedUserIds: string[];
 }
 
+export interface TranscriptSearchMatch {
+  id: string;
+  score: number;
+  sessionId: string;
+  meetingCode: string;
+  text: string;
+  startTime?: string;
+  endTime?: string;
+  speakers?: string[];
+  chunkIndex?: number;
+}
+
 @Injectable()
 export class VectorDbService implements OnModuleInit {
   private readonly logger = new Logger(VectorDbService.name);
@@ -357,23 +369,30 @@ export class VectorDbService implements OnModuleInit {
   }
 
   /**
-   * Tìm kiếm các đoạn transcript tương đồng nhất cho một phiên họp cụ thể
+   * Tìm kiếm các đoạn transcript theo bộ lọc linh hoạt (sessionId, meetingCode hoặc meetingCodes)
    */
-  async searchTranscriptDocuments(
-    sessionId: string,
-    queryVector: number[],
-    topK = 4,
-  ): Promise<
-    Array<{
-      id: string;
-      score: number;
-      text: string;
-      startTime?: string;
-      endTime?: string;
-      speakers?: string[];
-      chunkIndex?: number;
-    }>
-  > {
+  async searchTranscriptDocumentsByFilter(params: {
+    queryVector: number[];
+    topK?: number;
+    sessionId?: string;
+    meetingCode?: string;
+    meetingCodes?: string[];
+  }): Promise<TranscriptSearchMatch[]> {
+    const { queryVector, topK = 10, sessionId, meetingCode, meetingCodes } = params;
+
+    if (meetingCodes && meetingCodes.length === 0) {
+      return [];
+    }
+
+    const filter: Record<string, any> = {};
+    if (sessionId) {
+      filter.sessionId = { $eq: sessionId };
+    } else if (meetingCode) {
+      filter.meetingCode = { $eq: meetingCode };
+    } else if (meetingCodes && meetingCodes.length > 0) {
+      filter.meetingCode = { $in: meetingCodes };
+    }
+
     try {
       const index = this.getTranscriptIndex();
       const searchRes = await (index as any).searchDocuments({
@@ -386,15 +405,15 @@ export class VectorDbService implements OnModuleInit {
         ],
         topK,
         includeFields: ["*"],
-        filter: {
-          sessionId: { $eq: sessionId },
-        },
+        ...(Object.keys(filter).length > 0 ? { filter } : {}),
       });
 
       const matches = searchRes?.matches || [];
       return matches.map((m: any) => ({
         id: m._id,
         score: m._score || 0,
+        sessionId: m.sessionId || "",
+        meetingCode: m.meetingCode || "",
         text: m.text || "",
         startTime: m.startTime || "",
         endTime: m.endTime || "",
@@ -403,11 +422,26 @@ export class VectorDbService implements OnModuleInit {
       }));
     } catch (error: any) {
       this.logger.error(
-        `[VectorDbService] Error searching transcript documents for session ${sessionId}: ${error?.message}`,
+        `[VectorDbService] Error searching transcript documents: ${error?.message}`,
         error?.stack,
       );
       return [];
     }
+  }
+
+  /**
+   * Tìm kiếm các đoạn transcript tương đồng nhất cho một phiên họp cụ thể
+   */
+  async searchTranscriptDocuments(
+    sessionId: string,
+    queryVector: number[],
+    topK = 4,
+  ): Promise<TranscriptSearchMatch[]> {
+    return this.searchTranscriptDocumentsByFilter({
+      sessionId,
+      queryVector,
+      topK,
+    });
   }
 
   /**

@@ -6,6 +6,12 @@ import { SupabaseModule } from "../supabase/supabase.module";
 import { VectorDbModule } from "../vector-db/vector-db.module";
 import { CalendarEvent, CalendarEventSchema } from "../calendar/schemas/calendar-event.schema";
 import { User, UserSchema } from "../users/schemas/user.schema";
+import { Room, RoomSchema } from "../rooms/schemas/room.schema";
+import { Meeting, MeetingSchema } from "../meetings/schemas/meeting.schema";
+import {
+  MeetingSession,
+  MeetingSessionSchema,
+} from "../meetings/schemas/meeting-session.schema";
 import { AiAgentController } from "./ai-agent.controller";
 import { AiAgentService } from "./ai-agent.service";
 
@@ -18,6 +24,9 @@ import { AiAgentService } from "./ai-agent.service";
     MongooseModule.forFeature([
       { name: CalendarEvent.name, schema: CalendarEventSchema },
       { name: User.name, schema: UserSchema },
+      { name: Room.name, schema: RoomSchema },
+      { name: Meeting.name, schema: MeetingSchema },
+      { name: MeetingSession.name, schema: MeetingSessionSchema },
     ]),
   ],
   controllers: [AiAgentController],

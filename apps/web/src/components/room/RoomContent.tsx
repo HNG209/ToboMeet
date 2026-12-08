@@ -113,13 +113,16 @@ export default function RoomContent({ roomId, userId, onBack }: RoomContentProps
   })();
 
   const [targetAssignmentId, setTargetAssignmentId] = useState<string | null>(null);
+  const [targetSessionId, setTargetSessionId] = useState<string | null>(null);
 
-  // Đọc tham số URL "channel" và "assignmentId" khi tải trang
+  // Đọc tham số URL "channel", "assignmentId", "tab" và "sessionId" khi tải trang
   useEffect(() => {
     if (typeof window !== "undefined") {
       const searchParams = new URLSearchParams(window.location.search);
       const urlChannel = searchParams.get("channel");
       const urlAssignmentId = searchParams.get("assignmentId");
+      const urlTab = searchParams.get("tab");
+      const urlSessionId = searchParams.get("sessionId");
       if (urlChannel === "__assignments__") {
         setActiveChannel("__assignments__");
         if (urlAssignmentId) {
@@ -135,14 +138,23 @@ export default function RoomContent({ roomId, userId, onBack }: RoomContentProps
           setActiveChannel(matchingChan.name);
         }
       }
+      if (urlTab === "sessions" || urlTab === "files" || urlTab === "feed") {
+        setActiveTab(urlTab);
+      }
+      if (urlSessionId) {
+        setTargetSessionId(urlSessionId);
+      }
     }
   }, [room?.channels]);
 
-  // Lắng nghe sự kiện chuyển kênh từ thông báo
+  // Lắng nghe sự kiện chuyển kênh từ thông báo / Tobo Agent
   useEffect(() => {
     const handleNavigateToChannel = (e: any) => {
+      if (e.detail?.roomId && e.detail.roomId !== roomId) return;
       const targetChanId = e.detail?.channelId;
       const targetChanName = e.detail?.channelName;
+      const nextTab = e.detail?.tab;
+      const nextSessionId = e.detail?.sessionId;
       if (room?.channels) {
         const matchingChan = room.channels.find(
           (c: any) =>
@@ -155,6 +167,12 @@ export default function RoomContent({ roomId, userId, onBack }: RoomContentProps
           setActiveChannel(matchingChan.name);
         }
       }
+      if (nextTab === "sessions" || nextTab === "files" || nextTab === "feed") {
+        setActiveTab(nextTab);
+      }
+      if (nextSessionId) {
+        setTargetSessionId(nextSessionId);
+      }
     };
     window.addEventListener("navigate-to-channel", handleNavigateToChannel);
     return () => {
@@ -163,7 +181,7 @@ export default function RoomContent({ roomId, userId, onBack }: RoomContentProps
         handleNavigateToChannel,
       );
     };
-  }, [room?.channels]);
+  }, [room?.channels, roomId]);
 
   // Lắng nghe sự kiện chuyển trang nhiệm vụ từ PostCard
   useEffect(() => {
@@ -529,6 +547,8 @@ export default function RoomContent({ roomId, userId, onBack }: RoomContentProps
               channelId={currentChannel._id || ""}
               channelName={activeChannel}
               userId={userId}
+              initialSessionId={targetSessionId}
+              onInitialSessionHandled={() => setTargetSessionId(null)}
             />
           ) : (
             <NewsFeed

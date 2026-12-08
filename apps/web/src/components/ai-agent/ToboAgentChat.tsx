@@ -10,6 +10,9 @@ import {
   AlertCircle,
   ChevronDown,
   Sparkles,
+  Video,
+  Globe,
+  FolderOpen,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { usePathname } from "next/navigation";
@@ -98,16 +101,23 @@ export default function ToboAgentChat() {
   const pathname = usePathname();
 
   let isInRoom = false;
+  let currentRoomId: string | null = null;
   try {
     // eslint-disable-next-line react-hooks/rules-of-hooks
     const homeContext = useHomeContext();
-    isInRoom = Boolean(
-      homeContext?.isInRoom ||
-      homeContext?.selectedRoomId ||
-      pathname?.includes("/room/")
-    );
+    if (homeContext?.isInRoom && homeContext?.selectedRoomId) {
+      isInRoom = true;
+      currentRoomId = homeContext.selectedRoomId;
+    }
   } catch {
-    isInRoom = Boolean(pathname?.includes("/room/"));
+    // Fallback theo pathname bên dưới
+  }
+  if (!currentRoomId && pathname) {
+    const match = pathname.match(/\/room\/([a-zA-Z0-9_-]+)/);
+    if (match && match[1] !== "join") {
+      isInRoom = true;
+      currentRoomId = match[1];
+    }
   }
 
   const [mounted, setMounted] = useState(false);
@@ -348,6 +358,7 @@ export default function ToboAgentChat() {
       const res = (await axiosInstance.post("/ai-agent/chat", {
         message: text,
         history: historyPayload,
+        ...(currentRoomId ? { context: { roomId: currentRoomId } } : {}),
       })) as {
         reply: string;
         toolInvocations?: ToolInvocation[];
@@ -523,8 +534,21 @@ export default function ToboAgentChat() {
                     {t("title")}
                   </h3>
                 </div>
-                <p className="text-[11px] text-slate-300 leading-tight flex items-center gap-1">
-                  {t("subtitle")}
+                <p className="text-[11px] text-slate-300 leading-tight flex items-center gap-1.5">
+                  <span>{t("subtitle")}</span>
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/10 text-[10px] text-indigo-200">
+                    {currentRoomId ? (
+                      <>
+                        <FolderOpen className="w-2.5 h-2.5" />
+                        {t("scope_room")}
+                      </>
+                    ) : (
+                      <>
+                        <Globe className="w-2.5 h-2.5" />
+                        {t("scope_global")}
+                      </>
+                    )}
+                  </span>
                 </p>
               </div>
             </div>
@@ -662,6 +686,65 @@ export default function ToboAgentChat() {
                                   ? `Đã tìm thấy ${count} lịch họp tương đồng`
                                   : "Không tìm thấy lịch họp phù hợp"}
                               </span>
+                            </div>
+                          );
+                        }
+
+                        if (inv.toolName === "searchMeetingSessions") {
+                          const count = inv.result?.matchCount ?? 0;
+                          const sessionsFound: any[] = inv.result?.sessions || [];
+                          return (
+                            <div key={idx} className="space-y-1.5">
+                              <div className="flex items-center gap-1.5 text-[11px] font-medium text-sky-700 bg-sky-50 px-2 py-1 rounded-md border border-sky-200">
+                                <Video className="w-3 h-3 text-sky-600 shrink-0" />
+                                <span className="truncate">
+                                  {count > 0
+                                    ? t("tool_found_sessions", { count })
+                                    : t("tool_no_sessions")}
+                                </span>
+                              </div>
+                              {sessionsFound.length > 0 && (
+                                <div className="space-y-1">
+                                  {sessionsFound.slice(0, 3).map((s: any) => {
+                                    const canJump = Boolean(s.roomId && s.channelId);
+                                    return (
+                                      <button
+                                        key={s.sessionId}
+                                        type="button"
+                                        disabled={!canJump}
+                                        onClick={() => {
+                                          if (!canJump) return;
+                                          window.dispatchEvent(
+                                            new CustomEvent("select-room", {
+                                              detail: {
+                                                roomId: s.roomId,
+                                                channelId: s.channelId,
+                                                tab: "sessions",
+                                                sessionId: s.sessionId,
+                                              },
+                                            }),
+                                          );
+                                        }}
+                                        className={`w-full text-left px-2 py-1.5 rounded-lg border text-[11px] transition-colors ${
+                                          canJump
+                                            ? "bg-slate-50 hover:bg-sky-50 border-slate-200 hover:border-sky-200 cursor-pointer"
+                                            : "bg-slate-50 border-slate-100 cursor-default"
+                                        }`}
+                                      >
+                                        <div className="font-semibold text-slate-800 truncate">
+                                          {s.title || "Phiên họp"}
+                                        </div>
+                                        <div className="text-[10px] text-slate-500 truncate">
+                                          {s.roomName
+                                            ? `${s.roomName}${s.channelName ? ` • #${s.channelName}` : ""}`
+                                            : t("personal_meeting")}
+                                          {s.startedAt ? ` • ${s.startedAt}` : ""}
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
                             </div>
                           );
                         }

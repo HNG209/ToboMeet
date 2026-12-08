@@ -45,7 +45,15 @@ interface HomeContextType {
   setShowJoinDialog: (show: boolean) => void;
   setShowCreateDialog: (show: boolean) => void;
   selectedRoomId: string | null;
-  selectRoom: (roomId: string | null) => void;
+  selectRoom: (
+    roomId: string | null,
+    options?: {
+      channelId?: string;
+      assignmentId?: string;
+      tab?: "feed" | "files" | "sessions";
+      sessionId?: string;
+    },
+  ) => void;
   isInRoom: boolean;
 }
 
@@ -94,7 +102,12 @@ function HomeLayoutInner({
   // Hàm chọn phòng tức thì (0ms) và đồng bộ URL Teams style
   const selectRoom = (
     roomId: string | null,
-    options?: { channelId?: string; assignmentId?: string },
+    options?: {
+      channelId?: string;
+      assignmentId?: string;
+      tab?: "feed" | "files" | "sessions";
+      sessionId?: string;
+    },
   ) => {
     setSelectedRoomId(roomId);
     setActiveTab("teams");
@@ -104,9 +117,23 @@ function HomeLayoutInner({
       const params = new URLSearchParams();
       if (options?.channelId) params.set("channel", options.channelId);
       if (options?.assignmentId) params.set("assignmentId", options.assignmentId);
+      if (options?.tab) params.set("tab", options.tab);
+      if (options?.sessionId) params.set("sessionId", options.sessionId);
       const query = params.toString();
       const targetUrl = `/${locale}/room/${roomId}${query ? `?${query}` : ""}`;
       window.history.pushState({ tab: "teams", roomId }, "", targetUrl);
+      if (options?.channelId || options?.tab || options?.sessionId) {
+        window.dispatchEvent(
+          new CustomEvent("navigate-to-channel", {
+            detail: {
+              roomId,
+              channelId: options?.channelId,
+              tab: options?.tab,
+              sessionId: options?.sessionId,
+            },
+          }),
+        );
+      }
     } else {
       window.history.pushState({ tab: "teams", roomId: null }, "", `/${locale}/dashboard`);
     }
@@ -145,7 +172,9 @@ function HomeLayoutInner({
       const rId = e.detail.roomId ?? null;
       const channelId = e.detail.channelId;
       const assignmentId = e.detail.assignmentId;
-      selectRoom(rId, rId ? { channelId, assignmentId } : undefined);
+      const tab = e.detail.tab;
+      const sessionId = e.detail.sessionId;
+      selectRoom(rId, rId ? { channelId, assignmentId, tab, sessionId } : undefined);
     };
     window.addEventListener("select-room", handleCustomSelectRoom);
     return () => window.removeEventListener("select-room", handleCustomSelectRoom);

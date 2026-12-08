@@ -9,8 +9,15 @@ import {
   MeetingSession,
   MeetingSessionDocument,
 } from "./schemas/meeting-session.schema";
+import { Attendance, AttendanceDocument } from "./schemas/attendance.schema";
 import { VectorDbService } from "../vector-db/vector-db.service";
-import { MeetingCitation, MeetingQaResponse } from "@tobomeet/shared/types";
+import {
+  MeetingCitation,
+  MeetingQaResponse,
+  MeetingSessionResponse,
+  MeetingSessionSearchHit,
+  MeetingSessionSearchResponse,
+} from "@tobomeet/shared/types";
 
 interface TranscriptEntry {
   id?: string;
@@ -49,6 +56,8 @@ export class MeetingRagService {
   constructor(
     @InjectModel(MeetingSession.name)
     private readonly sessionModel: Model<MeetingSessionDocument>,
+    @InjectModel(Attendance.name)
+    private readonly attendanceModel: Model<AttendanceDocument>,
     private readonly vectorDbService: VectorDbService,
   ) {
     this.bucketName = process.env.R2_BUCKET_NAME || "tobomeet";
@@ -589,6 +598,195 @@ Hãy tạo ra đúng 3 đến 4 câu hỏi ngắn gọn, tự nhiên, bám sát 
     }
 
     return session.summary?.suggestedQuestions || [];
+  }
+
+  /**
+   * Tìm kiếm ngữ nghĩa các phiên họp trong 1 meetingCode (nhóm theo sessionId)
+   */
+  async searchSessionsByMeetingCode(
+    meetingCode: string,
+    query: string,
+    limit = 10,
+  ): Promise<MeetingSessionSearchResponse> {
+    const cleanCode = (meetingCode || "").trim();
+    const cleanQuery = (query || "").trim();
+    if (!cleanCode || !cleanQuery) {
+      return { query: cleanQuery, items: [] };
+    }
+
+    const parsedLimit = Math.min(20, Math.max(1, limit || 10));
+    const MIN_SCORE = 0.45;
+
+    // 1. Semantic search trên Pinecone theo meetingCode
+    const grouped = new Map<
+      string,
+      { score: number; matches: MeetingCitation[] }
+    >();
+
+    try {
+      const queryVector = await this.vectorDbService.generateEmbedding(cleanQuery);
+      const chunks = await this.vectorDbService.searchTranscriptDocumentsByFilter({
+        meetingCode: cleanCode,
+        queryVector,
+        topK: Math.min(40, Math.max(20, parsedLimit * 4)),
+      });
+
+      for (const chunk of chunks) {
+        if (!chunk.sessionId || chunk.score < MIN_SCORE) continue;
+
+        const existing = grouped.get(chunk.sessionId);
+        const citation: MeetingCitation = {
+          speakers: chunk.speakers,
+          startTime: chunk.startTime,
+          endTime: chunk.endTime,
+          text: chunk.text,
+          score: Math.round(chunk.score * 100) / 100,
+        };
+
+        if (!existing) {
+          grouped.set(chunk.sessionId, {
+            score: chunk.score,
+            matches: [citation],
+          });
+        } else {
+          if (chunk.score > existing.score) {
+            existing.score = chunk.score;
+          }
+          if (existing.matches.length < 2) {
+            existing.matches.push(citation);
+          }
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(
+        `[MeetingRag] Lỗi vector search cho ${cleanCode}: ${err?.message}`,
+      );
+    }
+
+    // 2. Bổ sung kết quả khớp trực tiếp tiêu đề/tóm tắt trong MongoDB
+    try {
+      const escaped = cleanQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(escaped, "i");
+      const summaryHits = await this.sessionModel
+        .find({
+          meetingCode: cleanCode,
+          $or: [
+            { "summary.title": regex },
+            { "summary.overview": regex },
+            { "summary.keyPoints": regex },
+          ],
+        })
+        .select("_id summary")
+        .limit(parsedLimit)
+        .lean()
+        .exec();
+
+      for (const hit of summaryHits) {
+        const sid = hit._id.toString();
+        const existing = grouped.get(sid);
+        if (!existing) {
+          grouped.set(sid, {
+            score: 0.6,
+            matches: hit.summary?.overview
+              ? [{ text: hit.summary.overview, score: 0.6 }]
+              : [],
+          });
+        } else {
+          existing.score = Math.min(1, existing.score + 0.08);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`[MeetingRag] Lỗi tìm kiếm summary: ${err?.message}`);
+    }
+
+    if (grouped.size === 0) {
+      return { query: cleanQuery, items: [] };
+    }
+
+    const sortedEntries = Array.from(grouped.entries())
+      .sort((a, b) => b[1].score - a[1].score)
+      .slice(0, parsedLimit);
+
+    const validIds = sortedEntries
+      .map(([id]) => id)
+      .filter((id) => Types.ObjectId.isValid(id))
+      .map((id) => new Types.ObjectId(id));
+
+    if (validIds.length === 0) {
+      return { query: cleanQuery, items: [] };
+    }
+
+    const sessions = await this.sessionModel
+      .find({ _id: { $in: validIds }, meetingCode: cleanCode })
+      .lean()
+      .exec();
+
+    const sessionMap = new Map<string, any>();
+    for (const s of sessions) {
+      sessionMap.set(s._id.toString(), s);
+    }
+
+    // Đếm số người tham gia
+    const participantCounts = new Map<string, number>();
+    const sessionIdStrs = sessions.map((s) => s._id.toString());
+    if (sessionIdStrs.length > 0) {
+      try {
+        const counts = await this.attendanceModel.aggregate([
+          { $match: { sessionId: { $in: sessionIdStrs } } },
+          { $group: { _id: "$sessionId", count: { $sum: 1 } } },
+        ]);
+        for (const c of counts) {
+          participantCounts.set(c._id.toString(), c.count);
+        }
+      } catch {
+        // Bỏ qua nếu không đếm được
+      }
+    }
+
+    const items: MeetingSessionSearchHit[] = [];
+    for (const [sid, data] of sortedEntries) {
+      const doc = sessionMap.get(sid);
+      if (!doc) continue;
+
+      const started = doc.startedAt
+        ? new Date(doc.startedAt)
+        : doc.createdAt
+          ? new Date(doc.createdAt)
+          : new Date();
+      const durationSeconds = doc.endedAt
+        ? Math.max(
+            0,
+            Math.floor((new Date(doc.endedAt).getTime() - started.getTime()) / 1000),
+          )
+        : Math.max(0, Math.floor((Date.now() - started.getTime()) / 1000));
+
+      const sessionResp: MeetingSessionResponse = {
+        _id: sid,
+        meetingCode: doc.meetingCode,
+        status: doc.status,
+        sessionFolder: doc.sessionFolder,
+        recordings: doc.recordings || [],
+        summary: doc.summary,
+        summaryStatus: doc.summaryStatus,
+        summaryReason: doc.summaryReason,
+        transcriptKey: doc.transcriptKey,
+        ragStatus: doc.ragStatus,
+        startedAt: doc.startedAt || doc.createdAt,
+        endedAt: doc.endedAt,
+        createdAt: doc.createdAt,
+        updatedAt: doc.updatedAt,
+        durationSeconds,
+        totalParticipants: participantCounts.get(sid) || 0,
+      };
+
+      items.push({
+        session: sessionResp,
+        score: Math.round(data.score * 100) / 100,
+        matches: data.matches,
+      });
+    }
+
+    return { query: cleanQuery, items };
   }
 }
 

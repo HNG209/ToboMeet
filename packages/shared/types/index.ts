@@ -722,6 +722,17 @@ export interface GetMeetingSessionsArgs {
   limit?: number;
 }
 
+export interface MeetingSessionSearchHit {
+  session: MeetingSessionResponse;
+  score: number;
+  matches: MeetingCitation[];
+}
+
+export interface MeetingSessionSearchResponse {
+  query: string;
+  items: MeetingSessionSearchHit[];
+}
+
 export interface SessionAttendanceItem {
   userId: string;
   displayName?: string;

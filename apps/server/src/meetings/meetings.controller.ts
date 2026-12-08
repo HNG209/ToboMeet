@@ -534,6 +534,27 @@ export class MeetingsController {
   }
 
   /**
+   * GET /api/meetings/:code/sessions/search
+   * Tìm kiếm ngữ nghĩa các phiên họp trong meetingCode
+   */
+  @Get(":code/sessions/search")
+  @UseGuards(SupabaseGuard)
+  async searchMeetingSessions(
+    @Param("code") meetingCode: string,
+    @Query("q") q: string,
+    @Query("limit") limit: number | undefined,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    await this.meetingsService.checkPersonalMeetingAccess(meetingCode, req.user.id);
+    const parsedLimit = Math.min(20, Math.max(1, Number(limit) || 10));
+    return this.meetingRagService.searchSessionsByMeetingCode(
+      meetingCode,
+      q || "",
+      parsedLimit,
+    );
+  }
+
+  /**
    * GET /api/meetings/:code/sessions/:sessionId
    * Lấy chi tiết một phiên họp
    */
