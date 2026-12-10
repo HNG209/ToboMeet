@@ -50,7 +50,12 @@ export const meetingsApi = baseApi.injectEndpoints({
 
     // Kiểm tra quyền start cuộc họp
     canStartMeeting: builder.query<
-      { canStart: boolean; reason?: string },
+      {
+        canStart: boolean;
+        reason?: string;
+        isOngoing?: boolean;
+        isE2EE?: boolean;
+      },
       { meetingCode: string }
     >({
       query: ({ meetingCode }) => ({

@@ -81,7 +81,10 @@ export class MeetingsService {
   /**
    * Lấy hoặc tạo mới session ongoing an toàn trước race condition (E11000).
    */
-  private async findOrCreateOngoingSession(meetingCode: string): Promise<string> {
+  private async findOrCreateOngoingSession(
+    meetingCode: string,
+    isE2EE = false,
+  ): Promise<string> {
     const existing = await this.sessionModel
       .findOne({ meetingCode, status: "ongoing" })
       .select("_id")
@@ -93,6 +96,7 @@ export class MeetingsService {
       const created = await this.sessionModel.create({
         meetingCode,
         status: "ongoing",
+        isE2EE: Boolean(isE2EE),
       });
       return created._id.toString();
     } catch {
@@ -207,7 +211,7 @@ export class MeetingsService {
         livekitRoom
           ? this.sessionModel
               .findOne({ meetingCode: meeting.meetingCode, status: "ongoing" })
-              .select("_id")
+              .select("_id isE2EE")
               .lean()
               .exec()
           : Promise.resolve(null),
@@ -350,6 +354,7 @@ export class MeetingsService {
 
             currentSessionId = await this.findOrCreateOngoingSession(
               meeting.meetingCode,
+              Boolean(isE2EE),
             );
             didStartNewMeeting = true;
           } else {
@@ -408,15 +413,25 @@ export class MeetingsService {
       }
 
       // Kiểm tra & bổ sung metadata còn thiếu (chỉ gọi updateRoomMetadata nếu thực sự thiếu)
-      let roomIsE2EE = false;
+      const hasActiveMls = this.meetingsGateway.hasActiveMlsGroup(
+        meeting.meetingCode,
+      );
+      const sessionIsE2EE = Boolean((initialOngoingSession as any)?.isE2EE);
+      let roomIsE2EE = hasActiveMls || sessionIsE2EE;
       try {
         let meta: any = {};
         if (livekitRoom.metadata) {
           meta = JSON.parse(livekitRoom.metadata);
-          roomIsE2EE = Boolean(meta.isE2EE);
+          if (typeof meta.isE2EE === "boolean") {
+            roomIsE2EE = meta.isE2EE || hasActiveMls || sessionIsE2EE;
+          }
         }
 
         let needsUpdate = false;
+        if (typeof meta.isE2EE !== "boolean" && roomIsE2EE) {
+          meta.isE2EE = true;
+          needsUpdate = true;
+        }
         if (!meta.roomName && roomTitle) {
           meta.roomName = roomTitle;
           needsUpdate = true;
@@ -454,10 +469,18 @@ export class MeetingsService {
       }
     }
 
-    // Thông báo status (chỉ khi start mới + là channel meeting)
-    if (didStartNewMeeting && meeting.type === "channel" && meeting.channelId) {
-      this.meetingsGateway.notifyMeetingStatus(meeting.channelId, {
+    // Thông báo status khi bắt đầu cuộc họp mới
+    if (didStartNewMeeting) {
+      if (meeting.type === "channel" && meeting.channelId) {
+        this.meetingsGateway.notifyMeetingStatus(meeting.channelId, {
+          isOngoing: true,
+          meetingCode: meeting.meetingCode,
+        });
+      }
+      // Báo realtime tới các màn hình Lobby đang chờ của meetingCode này (cả channel lẫn personal)
+      this.meetingsGateway.notifyMeetingLobbyStatus(meeting.meetingCode, {
         isOngoing: true,
+        isE2EE: Boolean(isE2EE),
         meetingCode: meeting.meetingCode,
       });
     }
@@ -477,6 +500,15 @@ export class MeetingsService {
           isRoomE2EE = meta.isE2EE;
         }
       } catch {}
+    }
+
+    // Bảo toàn trạng thái E2EE nếu phòng đã có nhóm MLS hoạt động hoặc phiên hiện tại đã bật E2EE
+    if (
+      !didStartNewMeeting &&
+      (this.meetingsGateway.hasActiveMlsGroup(meeting.meetingCode) ||
+        Boolean((initialOngoingSession as any)?.isE2EE))
+    ) {
+      isRoomE2EE = true;
     }
 
     const isWaiting = !shouldSkipWaitingRoom && isWaitingRoomEnabled && !hasAdminPowers;
@@ -631,6 +663,8 @@ export class MeetingsService {
   ): Promise<{
     canStart: boolean;
     reason?: string;
+    isOngoing?: boolean;
+    isE2EE?: boolean;
     meetingType?: "personal" | "channel";
     roomName?: string;
     channelName?: string;
@@ -641,28 +675,63 @@ export class MeetingsService {
       return { canStart: false, reason: "MEETING_NOT_FOUND" };
     }
 
-    // Kiểm tra phòng LiveKit thực tế có người tham gia hoặc đang có breakout hoạt động không
+    // Kiểm tra phòng LiveKit thực tế có người tham gia hoặc đang có breakout/MLS hoạt động không
     const livekitRoom = await this.isRoomActive(meeting.meetingCode);
+    const hasActiveMls = this.meetingsGateway.hasActiveMlsGroup(
+      meeting.meetingCode,
+    );
+    let roomIsE2EE = hasActiveMls;
+    if (livekitRoom?.metadata) {
+      try {
+        const meta = JSON.parse(livekitRoom.metadata);
+        if (typeof meta.isE2EE === "boolean") {
+          roomIsE2EE = meta.isE2EE || hasActiveMls;
+        }
+      } catch {}
+    }
+
     const hasActiveBreakout = await this.hasActiveBreakoutRooms(
       meeting.meetingCode,
       livekitRoom,
     );
     if (hasActiveBreakout) {
-      return { canStart: false, reason: "ALREADY_ONGOING" };
+      return {
+        canStart: false,
+        reason: "ALREADY_ONGOING",
+        isOngoing: true,
+        isE2EE: roomIsE2EE,
+      };
     }
 
     if (livekitRoom) {
       const humanCount = await this.getHumanParticipantsCount(meeting.meetingCode);
-      if (humanCount > 0) {
-        return { canStart: false, reason: "ALREADY_ONGOING" };
+      // Grace period 20s cho phòng vừa tạo (tránh xóa nhầm phòng khi người đầu tiên đang khởi tạo MLS / kết nối WebRTC)
+      const creationSec = Number(livekitRoom.creationTime || 0);
+      const isRecentlyCreated =
+        creationSec > 0 && Date.now() / 1000 - creationSec < 20;
+
+      if (humanCount > 0 || hasActiveMls || isRecentlyCreated) {
+        return {
+          canStart: false,
+          reason: "ALREADY_ONGOING",
+          isOngoing: true,
+          isE2EE: roomIsE2EE,
+        };
       }
       const hasAgent = await this.hasAgentInRoom(meeting.meetingCode);
       if (hasAgent) {
         return { canStart: false, reason: "MEETING_CLOSING" };
       }
-      // Không có người & agent đã thoát & không có breakout: dọn dẹp phòng cũ và đóng session cũ
+      // Không có người & agent đã thoát & không có breakout & không phải phòng vừa tạo: dọn dẹp phòng cũ và đóng session cũ
       await this.endMeetingByCode(meeting.meetingCode);
       await this.forceDeleteLiveKitRoom(meeting.meetingCode);
+    } else if (hasActiveMls) {
+      return {
+        canStart: false,
+        reason: "ALREADY_ONGOING",
+        isOngoing: true,
+        isE2EE: true,
+      };
     } else {
       // LiveKit không có phòng và không có breakout, đảm bảo kết thúc mọi session ongoing bị treo
       await this.sessionModel.updateMany(
@@ -1708,9 +1777,16 @@ export class MeetingsService {
         { $set: { status: "ended", endedAt: new Date() } },
       );
 
-      // Cập nhật trạng thái cuộc họp mới cho tất cả người dùng đang ở kênh này
-      this.meetingsGateway.notifyMeetingStatus(meeting.channelId, {
+      // Cập nhật trạng thái cuộc họp mới cho tất cả người dùng đang ở kênh này và ở màn hình Lobby
+      if (meeting.channelId) {
+        this.meetingsGateway.notifyMeetingStatus(meeting.channelId, {
+          isOngoing: false,
+          meetingCode: meeting.meetingCode,
+        });
+      }
+      this.meetingsGateway.notifyMeetingLobbyStatus(meeting.meetingCode, {
         isOngoing: false,
+        isE2EE: false,
         meetingCode: meeting.meetingCode,
       });
     }

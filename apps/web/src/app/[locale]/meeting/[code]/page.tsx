@@ -254,7 +254,7 @@ function ActiveLiveKitRoom({
       audio={isE2EERoom ? isMlsReady && micOn : micOn}
       token={meetingData.token}
       serverUrl={LIVEKIT_URL}
-      connect={true}
+      connect={isE2EERoom ? isMlsReady : true}
       connectOptions={{
         autoSubscribe: false, // chỉ subscribe những track dùng để hiển thị
       }}

@@ -19,6 +19,7 @@ import { useMeetingSessionContext } from "./contexts/MeetingSessionContext";
 import { useCanStartMeetingQuery } from "@/lib/redux/api/meetingsApi";
 import DesktopWindowControls from "@/components/common/DesktopWindowControls";
 import { useIsElectron } from "@/hooks/useIsElectron";
+import { useSocket } from "@/hooks/useSocket";
 
 interface DeviceSelectOption {
   value: string;
@@ -151,12 +152,79 @@ export default function MeetingLobby({
 }: MeetingLobbyProps) {
   const t = useTranslations("meeting.lobby");
   const isElectron = useIsElectron();
+  const socket = useSocket();
   const { handleJoinByCode } = useMeetingSessionContext();
 
-  const { data: canStartData, isLoading: isCheckingCanStart } =
-    useCanStartMeetingQuery({ meetingCode }, { skip: !meetingCode });
+  const {
+    data: canStartData,
+    isLoading: isCheckingCanStart,
+    refetch: refetchCanStart,
+  } = useCanStartMeetingQuery(
+    { meetingCode },
+    { skip: !meetingCode, refetchOnMountOrArgChange: true },
+  );
 
-  const canStart = canStartData?.canStart ?? false;
+  // Đồng bộ trạng thái phòng realtime tại màn hình Lobby (khi người khác bấm "Bắt đầu" trước)
+  const [liveLobbyStatus, setLiveLobbyStatus] = useState<{
+    isOngoing: boolean;
+    isE2EE: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setLiveLobbyStatus(null);
+  }, [meetingCode]);
+
+  useEffect(() => {
+    if (!meetingCode || !socket) return;
+
+    const joinLobbyRoom = () => {
+      socket.emit("join_meeting_lobby", { meetingCode });
+    };
+
+    const handleLobbyStatusChanged = (data: {
+      meetingCode?: string;
+      isOngoing: boolean;
+      isE2EE?: boolean;
+    }) => {
+      if (data?.meetingCode && data.meetingCode !== meetingCode) return;
+      setLiveLobbyStatus({
+        isOngoing: Boolean(data.isOngoing),
+        isE2EE: Boolean(data.isE2EE),
+      });
+      if (!data.isOngoing) {
+        refetchCanStart();
+      }
+    };
+
+    socket.on("connect", joinLobbyRoom);
+    socket.on("meeting_lobby_status_changed", handleLobbyStatusChanged);
+
+    if (socket.connected) {
+      joinLobbyRoom();
+    } else {
+      socket.connect();
+    }
+
+    return () => {
+      socket.off("connect", joinLobbyRoom);
+      socket.off("meeting_lobby_status_changed", handleLobbyStatusChanged);
+      socket.emit("leave_meeting_lobby", { meetingCode });
+    };
+  }, [meetingCode, socket, refetchCanStart]);
+
+  const isRoomOngoing =
+    liveLobbyStatus !== null
+      ? liveLobbyStatus.isOngoing
+      : Boolean(
+          canStartData?.isOngoing ||
+            canStartData?.reason === "ALREADY_ONGOING",
+        );
+
+  const canStart = isRoomOngoing ? false : (canStartData?.canStart ?? false);
+  const ongoingRoomIsE2EE =
+    liveLobbyStatus !== null
+      ? liveLobbyStatus.isE2EE
+      : Boolean(canStartData?.isE2EE);
 
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -287,7 +355,7 @@ export default function MeetingLobby({
         cameraConfig: cameraResolution,
       }),
     );
-    handleJoinByCode(canStart, false, isE2EE);
+    handleJoinByCode(canStart, false, canStart ? isE2EE : ongoingRoomIsE2EE);
   };
 
   return (
@@ -537,6 +605,18 @@ export default function MeetingLobby({
                         </span>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {!canStart && isRoomOngoing && ongoingRoomIsE2EE && (
+                  <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-2 text-emerald-300 text-xs font-medium animate-fade-in">
+                    <ShieldCheck size={15} className="shrink-0 text-emerald-400" />
+                    <span>
+                      {t("e2ee_active_notice", {
+                        defaultValue:
+                          "Cuộc họp đang diễn ra với mã hoá đầu cuối an toàn",
+                      })}
+                    </span>
                   </div>
                 )}
 

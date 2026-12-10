@@ -77,12 +77,65 @@ export function deserializeMlsData<T = any>(input: any): T {
   return revive(parsed) as T;
 }
 
+function uint8Equal(a?: Uint8Array, b?: Uint8Array): boolean {
+  if (!a || !b || a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export class MeetingMlsClient {
   private cs: any = null;
   private keyPackageData: any = null;
   private groupState: any = null;
   private currentEpochKey: Uint8Array | null = null;
   public isCreator = false;
+
+  hasGroupState(): boolean {
+    return Boolean(this.groupState);
+  }
+
+  getEpoch(): number {
+    if (this.groupState?.groupContext?.epoch === undefined) return -1;
+    return Number(this.groupState.groupContext.epoch);
+  }
+
+  private findLeafIndexByHpkePublicKey(hpkePublicKey?: Uint8Array): number | null {
+    const tree = this.groupState?.ratchetTree;
+    if (!Array.isArray(tree) || !hpkePublicKey) return null;
+    for (let i = 0; i < tree.length; i += 2) {
+      const node = tree[i];
+      if (
+        node &&
+        node.nodeType === "leaf" &&
+        uint8Equal(node.leaf?.hpkePublicKey, hpkePublicKey)
+      ) {
+        return i / 2;
+      }
+    }
+    return null;
+  }
+
+  findLeafIndexByUserId(userId: string): number | null {
+    const tree = this.groupState?.ratchetTree;
+    if (!Array.isArray(tree) || !userId) return null;
+    const decoder = new TextDecoder();
+    for (let i = 0; i < tree.length; i += 2) {
+      const node = tree[i];
+      if (
+        node &&
+        node.nodeType === "leaf" &&
+        node.leaf?.credential?.credentialType === "basic"
+      ) {
+        const identity = decoder.decode(node.leaf.credential.identity);
+        if (identity === userId) {
+          return i / 2;
+        }
+      }
+    }
+    return null;
+  }
 
   async init(userId: string) {
     const csObj = getCiphersuiteFromName(
@@ -133,6 +186,8 @@ export class MeetingMlsClient {
     welcome: any;
     commit: any;
     newKey: Uint8Array;
+    assignedLeafIndex: number | null;
+    epoch: number;
   }> {
     if (!this.groupState) {
       throw new Error("Nhóm MLS chưa sẵn sàng trên Committer");
@@ -151,11 +206,16 @@ export class MeetingMlsClient {
 
     this.groupState = commitRes.newState;
     const newKey = await this.deriveAndSaveKey();
+    const assignedLeafIndex = this.findLeafIndexByHpkePublicKey(
+      resolvedPackage?.leafNode?.hpkePublicKey,
+    );
 
     return {
       welcome: commitRes.welcome,
       commit: commitRes.commit,
       newKey,
+      assignedLeafIndex,
+      epoch: this.getEpoch(),
     };
   }
 
@@ -198,20 +258,60 @@ export class MeetingMlsClient {
     return await this.deriveAndSaveKey();
   }
 
-  // Committer xử lý xóa thành viên khi họ rời phòng
-  async removeMember(removedLeafIndex: number): Promise<{
+  // Committer xử lý xóa thành viên khi họ rời phòng (tự đối chiếu leafIndex thực tế trên ratchetTree)
+  async removeMember(
+    removedLeafIndex: number,
+    removedUserId?: string,
+  ): Promise<{
     commit: any;
     newKey: Uint8Array;
-  }> {
+    epoch: number;
+  } | null> {
     if (!this.groupState) {
       throw new Error("Group State chưa sẵn sàng để remove member");
+    }
+
+    const tree = this.groupState.ratchetTree;
+    const ownLeafIndex: number | undefined = this.groupState.privatePath?.leafIndex;
+    const decoder = new TextDecoder();
+
+    let targetLeafIndex: number | null = null;
+
+    if (
+      typeof removedLeafIndex === "number" &&
+      removedLeafIndex >= 0 &&
+      Array.isArray(tree)
+    ) {
+      const node = tree[removedLeafIndex * 2];
+      if (node && node.nodeType === "leaf") {
+        if (!removedUserId) {
+          targetLeafIndex = removedLeafIndex;
+        } else if (
+          node.leaf?.credential?.credentialType === "basic" &&
+          decoder.decode(node.leaf.credential.identity) === removedUserId
+        ) {
+          targetLeafIndex = removedLeafIndex;
+        }
+      }
+    }
+
+    // Fallback: tìm đúng leafIndex theo userId trên ratchetTree phòng trường hợp cây tái sử dụng blank leaf
+    if (targetLeafIndex === null && removedUserId) {
+      targetLeafIndex = this.findLeafIndexByUserId(removedUserId);
+    }
+
+    if (targetLeafIndex === null || targetLeafIndex === ownLeafIndex) {
+      console.warn(
+        `[MLS] Không tìm thấy nút lá hợp lệ để remove (removedLeafIndex=${removedLeafIndex}, removedUserId=${removedUserId}, ownLeafIndex=${ownLeafIndex})`,
+      );
+      return null;
     }
 
     const commitRes = await createCommit(
       { state: this.groupState, cipherSuite: this.cs },
       {
         extraProposals: [
-          { proposalType: "remove", remove: { removed: removedLeafIndex } },
+          { proposalType: "remove", remove: { removed: targetLeafIndex } },
         ],
         ratchetTreeExtension: true,
         wireAsPublicMessage: true,
@@ -224,6 +324,7 @@ export class MeetingMlsClient {
     return {
       commit: commitRes.commit,
       newKey,
+      epoch: this.getEpoch(),
     };
   }
 

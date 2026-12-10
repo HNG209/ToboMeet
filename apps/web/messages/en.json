@@ -2062,7 +2062,8 @@
       "media_access_error": "Unable to access media devices",
       "e2ee_label": "Secure end-to-end encryption",
       "e2ee_warning_prefix": "Note:",
-      "e2ee_warning": "Cloud recording and live captions will not be available when this feature is enabled."
+      "e2ee_warning": "Cloud recording and live captions will not be available when this feature is enabled.",
+      "e2ee_active_notice": "This meeting is active with end-to-end encryption"
     },
     "participant_tile": {
       "raised_hand": "Hand raised",

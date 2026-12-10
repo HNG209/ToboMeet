@@ -2061,7 +2061,8 @@
       "media_access_error": "Không thể truy cập thiết bị media",
       "e2ee_label": "Mã hoá đầu cuối an toàn",
       "e2ee_warning_prefix": "Lưu ý:",
-      "e2ee_warning": "Ghi hình đám mây (Cloud Recording) và phụ đề trực tiếp sẽ không khả dụng khi bật tính năng này."
+      "e2ee_warning": "Ghi hình đám mây (Cloud Recording) và phụ đề trực tiếp sẽ không khả dụng khi bật tính năng này.",
+      "e2ee_active_notice": "Cuộc họp đang diễn ra với mã hoá đầu cuối an toàn"
     },
     "participant_tile": {
       "raised_hand": "Giơ tay",

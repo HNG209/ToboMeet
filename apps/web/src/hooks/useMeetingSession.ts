@@ -12,6 +12,7 @@ import {
 } from "@/lib/redux/api/meetingsApi";
 import { useGetMeQuery } from "@/lib/redux/api/usersApi";
 import { useTranslations } from "next-intl";
+import { socket } from "@/lib/socket";
 
 export function useMeetingSession() {
   const t = useTranslations("server.errors");
@@ -372,6 +373,11 @@ export function useMeetingSession() {
     if (isUnloadingRef.current) return;
 
     setIsDisconnecting(true);
+
+    // Chủ động thông báo rời khỏi nhóm MLS khi người dùng rời phòng thực sự
+    if (meetingCode) {
+      socket.emit("mls:leave_member", { meetingCode });
+    }
 
     setTimeout(async () => {
       sessionStorage.removeItem(`is_joined_${meetingCode}`);
