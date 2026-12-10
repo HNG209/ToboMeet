@@ -13,6 +13,10 @@ import {
   defaultCapabilities,
   defaultLifetime,
 } from "ts-mls";
+import {
+  nobleX25519Ed25519CryptoProvider,
+  supportsNativeCurve25519WebCrypto,
+} from "./nobleMlsCryptoProvider";
 
 /**
  * Chuyển đổi dữ liệu MLS (chứa BigInt và Uint8Array) thành chuỗi JSON an toàn khi gửi qua Socket
@@ -141,7 +145,16 @@ export class MeetingMlsClient {
     const csObj = getCiphersuiteFromName(
       "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
     );
-    this.cs = await getCiphersuiteImpl(csObj);
+    const useNativeWebCrypto = await supportsNativeCurve25519WebCrypto();
+    if (!useNativeWebCrypto) {
+      console.log(
+        "[MLS] SubtleCrypto không hỗ trợ Ed25519/X25519 (VD: Electron 28) -> Chuyển sang Noble pure-JS CryptoProvider",
+      );
+    }
+    this.cs = await getCiphersuiteImpl(
+      csObj,
+      useNativeWebCrypto ? undefined : nobleX25519Ed25519CryptoProvider,
+    );
 
     const credential = {
       credentialType: "basic" as const,
