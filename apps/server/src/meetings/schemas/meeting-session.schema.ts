@@ -125,3 +125,7 @@ MeetingSessionSchema.index({ meetingCode: 1, _id: -1 });
 MeetingSessionSchema.index({ meetingCode: 1, startedAt: -1 });
 MeetingSessionSchema.index({ hostId: 1, createdAt: -1 });
 
+// Index phục vụ thống kê tổng quan Admin (activeMeetings, averageMeetingDuration, chartData, recentMeetings)
+MeetingSessionSchema.index({ status: 1, startedAt: -1 });
+MeetingSessionSchema.index({ startedAt: -1 });
+

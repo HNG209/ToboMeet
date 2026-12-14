@@ -17,6 +17,10 @@ import {
   RoomActivityDocument,
 } from "../rooms/schemas/room-activity.schema";
 import { Meeting, MeetingDocument } from "../meetings/schemas/meeting.schema";
+import {
+  MeetingSession,
+  MeetingSessionDocument,
+} from "../meetings/schemas/meeting-session.schema";
 import { User, UserDocument } from "../users/schemas/user.schema";
 import { MeetingsService } from "../meetings/meetings.service";
 import { MeetingsGateway } from "../meetings/meetings.gateway";
@@ -35,6 +39,8 @@ export class AdminRoomsService {
     @InjectModel(RoomActivity.name)
     private activityModel: Model<RoomActivityDocument>,
     @InjectModel(Meeting.name) private meetingModel: Model<MeetingDocument>,
+    @InjectModel(MeetingSession.name)
+    private meetingSessionModel: Model<MeetingSessionDocument>,
     @InjectModel(User.name) private userModel: Model<UserDocument>,
     private readonly meetingsService: MeetingsService,
     @Inject(forwardRef(() => MeetingsGateway))
@@ -361,12 +367,22 @@ export class AdminRoomsService {
 
     // 1. Kick all participants using LiveKit server SDK via meetingsService
     try {
-      // Tìm các meeting đang hoạt động thuộc phòng này và kết thúc chúng
-      const activeMeetings = await this.meetingModel
-        .find({ roomId: room._id.toString(), status: "ongoing" })
+      // Tìm các phiên họp đang hoạt động thuộc phòng này (qua Meeting -> MeetingSession) và kết thúc chúng
+      const roomMeetings = await this.meetingModel
+        .find({ roomId: room._id.toString() })
+        .select("meetingCode")
+        .lean()
         .exec();
-      for (const meeting of activeMeetings) {
-        await this.meetingsService.endMeetingByCode(meeting.meetingCode);
+      const meetingCodes = roomMeetings.map((m) => m.meetingCode).filter(Boolean);
+      if (meetingCodes.length > 0) {
+        const activeSessions = await this.meetingSessionModel
+          .find({ meetingCode: { $in: meetingCodes }, status: "ongoing" })
+          .select("meetingCode")
+          .lean()
+          .exec();
+        for (const session of activeSessions) {
+          await this.meetingsService.endMeetingByCode(session.meetingCode);
+        }
       }
     } catch (err) {
       console.error("Lỗi khi kết thúc cuộc họp trên LiveKit:", err);

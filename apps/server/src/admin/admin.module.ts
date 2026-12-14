@@ -13,6 +13,10 @@ import {
 } from "../users/schemas/device-session.schema";
 import { Room, RoomSchema } from "../rooms/schemas/room.schema";
 import { Meeting, MeetingSchema } from "../meetings/schemas/meeting.schema";
+import {
+  MeetingSession,
+  MeetingSessionSchema,
+} from "../meetings/schemas/meeting-session.schema";
 import { RoomReport, RoomReportSchema } from "../rooms/schemas/room-report.schema";
 import { RoomActivity, RoomActivitySchema } from "../rooms/schemas/room-activity.schema";
 import { Report, ReportSchema } from "../reports/schemas/report.schema";
@@ -27,6 +31,7 @@ import { SupabaseModule } from "../supabase/supabase.module";
       { name: DeviceSession.name, schema: DeviceSessionSchema },
       { name: Room.name, schema: RoomSchema },
       { name: Meeting.name, schema: MeetingSchema },
+      { name: MeetingSession.name, schema: MeetingSessionSchema },
       { name: RoomReport.name, schema: RoomReportSchema },
       { name: RoomActivity.name, schema: RoomActivitySchema },
       { name: Report.name, schema: ReportSchema },

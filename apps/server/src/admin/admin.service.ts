@@ -19,8 +19,13 @@ import {
 } from "../users/schemas/device-session.schema";
 import { Room, RoomDocument } from "../rooms/schemas/room.schema";
 import { Meeting, MeetingDocument } from "../meetings/schemas/meeting.schema";
+import {
+  MeetingSession,
+  MeetingSessionDocument,
+} from "../meetings/schemas/meeting-session.schema";
 import { MeetingsGateway } from "../meetings/meetings.gateway";
 import { AppGateway } from "../core/gateways/app.gateway";
+import { RedisService } from "../redis/redis.service";
 import { SupabaseGuard } from "../core/guards/supabase.guard";
 import { ConfigService } from "@nestjs/config";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
@@ -35,9 +40,12 @@ export class AdminService {
     private sessionModel: Model<DeviceSessionDocument>,
     @InjectModel(Room.name) private roomModel: Model<RoomDocument>,
     @InjectModel(Meeting.name) private meetingModel: Model<MeetingDocument>,
+    @InjectModel(MeetingSession.name)
+    private meetingSessionModel: Model<MeetingSessionDocument>,
     @Inject(forwardRef(() => MeetingsGateway))
     private readonly meetingsGateway: MeetingsGateway,
     private readonly appGateway: AppGateway,
+    private readonly redisService: RedisService,
     private configService: ConfigService,
   ) {
     const supabaseUrl = this.configService.get<string>("SUPABASE_URL");
@@ -69,107 +77,187 @@ export class AdminService {
   }
 
   async getDashboardStats() {
-    const totalUsers = await this.userModel.countDocuments().exec();
-
-    // Đếm lượng socket connected thực tế làm online users
+    // 1. Các chỉ số realtime luôn lấy trực tiếp (không cache)
     const onlineUsers = this.meetingsGateway.server?.engine?.clientsCount || 0;
-
-    const activeMeetings = await this.meetingModel
+    const activeMeetings = await this.meetingSessionModel
       .countDocuments({ status: "ongoing" })
       .exec();
 
-    const totalMeetings = await this.meetingModel.countDocuments().exec();
+    // 2. Các chỉ số tổng hợp nặng dùng MongoDB Aggregation + Redis cache ngắn hạn (45s)
+    const STATS_CACHE_KEY = "admin:dashboard:stats:summary";
+    const STATS_CACHE_TTL_SECONDS = 45;
 
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-    const roomsCreatedToday = await this.roomModel
-      .countDocuments({ createdAt: { $gte: startOfDay } })
-      .exec();
+    type CachedDashboardSummary = {
+      totalUsers: number;
+      totalMeetings: number;
+      roomsCreatedToday: number;
+      averageMeetingDuration: number;
+      chartData: { date: string; count: number }[];
+      recentRooms: {
+        id: unknown;
+        name: string;
+        code: string;
+        createdAt: unknown;
+      }[];
+      recentMeetings: {
+        id: unknown;
+        meetingCode: string;
+        status: string;
+        createdAt: unknown;
+      }[];
+    };
 
-    // Tính thời lượng họp trung bình (phút) của cuộc họp đã kết thúc (status = "ended")
-    const endedMeetings = await this.meetingModel
-      .find({ status: "ended" })
-      .exec();
-
-    let totalDurationMinutes = 0;
-    endedMeetings.forEach((m) => {
-      const doc = m as unknown as Record<string, unknown>;
-      const updatedAt = doc.updatedAt as Date | undefined;
-      const createdAt = doc.createdAt as Date | undefined;
-      const durationSeconds =
-        ((updatedAt?.getTime() || 0) - (createdAt?.getTime() || 0)) / 1000;
-      totalDurationMinutes += durationSeconds / 60;
-    });
-
-    const averageMeetingDuration =
-      endedMeetings.length > 0
-        ? Math.round(totalDurationMinutes / endedMeetings.length)
-        : 0;
-
-    // Lấy dữ liệu biểu đồ lượt sử dụng theo ngày (365 ngày gần nhất để hỗ trợ bộ lọc lên tới 1 năm ở frontend)
-    const oneYearAgo = new Date();
-    oneYearAgo.setDate(oneYearAgo.getDate() - 365);
-
-    const meetings = await this.meetingModel
-      .find({ createdAt: { $gte: oneYearAgo } })
-      .select("createdAt")
-      .exec();
-
-    // Group theo ngày định dạng YYYY-MM-DD
-    const chartDataMap: Record<string, number> = {};
-    for (let i = 364; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const key = d.toISOString().split("T")[0];
-      chartDataMap[key] = 0;
+    let summary: CachedDashboardSummary | null = null;
+    if (this.redisService.isReady) {
+      const cachedRaw = await this.redisService.get(STATS_CACHE_KEY);
+      if (cachedRaw) {
+        try {
+          summary = JSON.parse(cachedRaw) as CachedDashboardSummary;
+        } catch {
+          summary = null;
+        }
+      }
     }
 
-    meetings.forEach((m) => {
-      const doc = m as unknown as Record<string, unknown>;
-      const createdAt = doc.createdAt as Date | undefined;
-      const key = createdAt ? createdAt.toISOString().split("T")[0] : "";
-      if (chartDataMap[key] !== undefined) {
-        chartDataMap[key]++;
+    if (!summary) {
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+
+      const oneYearAgo = new Date();
+      oneYearAgo.setDate(oneYearAgo.getDate() - 365);
+
+      const [
+        totalUsers,
+        totalMeetings,
+        roomsCreatedToday,
+        avgDurationAgg,
+        dailyChartAgg,
+        recentRooms,
+        recentSessions,
+      ] = await Promise.all([
+        this.userModel.countDocuments().exec(),
+        this.meetingSessionModel.countDocuments().exec(),
+        this.roomModel
+          .countDocuments({ createdAt: { $gte: startOfDay } })
+          .exec(),
+        // Tính thời lượng họp trung bình (phút) trực tiếp trên MongoDB từ MeetingSession đã kết thúc
+        this.meetingSessionModel
+          .aggregate<{ _id: null; avgDurationMs: number }>([
+            {
+              $match: {
+                status: "ended",
+                startedAt: { $ne: null },
+                endedAt: { $ne: null },
+              },
+            },
+            {
+              $project: {
+                durationMs: {
+                  $max: [0, { $subtract: ["$endedAt", "$startedAt"] }],
+                },
+              },
+            },
+            {
+              $group: {
+                _id: null,
+                avgDurationMs: { $avg: "$durationMs" },
+              },
+            },
+          ])
+          .exec(),
+        // Tổng hợp số phiên họp theo ngày (365 ngày gần nhất) trực tiếp trên MongoDB
+        this.meetingSessionModel
+          .aggregate<{ _id: string; count: number }>([
+            {
+              $match: {
+                startedAt: { $gte: oneYearAgo },
+              },
+            },
+            {
+              $group: {
+                _id: {
+                  $dateToString: { format: "%Y-%m-%d", date: "$startedAt" },
+                },
+                count: { $sum: 1 },
+              },
+            },
+          ])
+          .exec(),
+        this.roomModel
+          .find()
+          .sort({ createdAt: -1 })
+          .limit(5)
+          .select("_id name code createdAt")
+          .lean()
+          .exec(),
+        this.meetingSessionModel
+          .find()
+          .sort({ startedAt: -1 })
+          .limit(5)
+          .select("_id meetingCode status startedAt createdAt")
+          .lean()
+          .exec(),
+      ]);
+
+      const averageMeetingDuration =
+        avgDurationAgg.length > 0 && typeof avgDurationAgg[0].avgDurationMs === "number"
+          ? Math.round(avgDurationAgg[0].avgDurationMs / 60000)
+          : 0;
+
+      // Dựng đầy đủ 365 mốc ngày YYYY-MM-DD cho biểu đồ
+      const chartDataMap: Record<string, number> = {};
+      for (let i = 364; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const key = d.toISOString().split("T")[0];
+        chartDataMap[key] = 0;
       }
-    });
 
-    const chartData = Object.keys(chartDataMap).map((date) => ({
-      date,
-      count: chartDataMap[date],
-    }));
+      dailyChartAgg.forEach((row) => {
+        if (row._id && chartDataMap[row._id] !== undefined) {
+          chartDataMap[row._id] = row.count;
+        }
+      });
 
-    // Hoạt động gần đây (Recent rooms/meetings)
-    const recentRooms = await this.roomModel
-      .find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .exec();
+      const chartData = Object.keys(chartDataMap).map((date) => ({
+        date,
+        count: chartDataMap[date],
+      }));
 
-    const recentMeetings = await this.meetingModel
-      .find()
-      .sort({ createdAt: -1 })
-      .limit(5)
-      .exec();
+      summary = {
+        totalUsers,
+        totalMeetings,
+        roomsCreatedToday,
+        averageMeetingDuration,
+        chartData,
+        recentRooms: recentRooms.map((r) => ({
+          id: r._id,
+          name: r.name,
+          code: r.code,
+          createdAt: (r as unknown as Record<string, unknown>).createdAt,
+        })),
+        recentMeetings: recentSessions.map((s) => ({
+          id: s._id,
+          meetingCode: s.meetingCode,
+          status: s.status,
+          createdAt:
+            s.startedAt || (s as unknown as Record<string, unknown>).createdAt,
+        })),
+      };
+
+      if (this.redisService.isReady) {
+        await this.redisService.set(
+          STATS_CACHE_KEY,
+          JSON.stringify(summary),
+          STATS_CACHE_TTL_SECONDS,
+        );
+      }
+    }
 
     return {
-      totalUsers,
+      ...summary,
       onlineUsers,
       activeMeetings,
-      totalMeetings,
-      roomsCreatedToday,
-      averageMeetingDuration,
-      chartData,
-      recentRooms: recentRooms.map((r) => ({
-        id: r._id,
-        name: r.name,
-        code: r.code,
-        createdAt: (r as unknown as Record<string, unknown>).createdAt,
-      })),
-      recentMeetings: recentMeetings.map((m) => ({
-        id: m._id,
-        meetingCode: m.meetingCode,
-        createdAt: (m as unknown as Record<string, unknown>).createdAt,
-      })),
     };
   }
 
