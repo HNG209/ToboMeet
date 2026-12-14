@@ -17,7 +17,10 @@ import {
   RoomActivity,
   RoomActivityDocument,
 } from "./schemas/room-activity.schema";
-import { mapToRoomResponse } from "./helpers/room.helper";
+import {
+  getActiveRoomMemberUserIds,
+  mapToRoomResponse,
+} from "./helpers/room.helper";
 
 @Injectable()
 export class RoomMemberService {
@@ -262,22 +265,39 @@ export class RoomMemberService {
       throw new BadRequestException("Không thể thêm thành viên vào phòng");
     }
 
+    const roomIdStr = room._id.toString();
     const roomResponsePayload = mapToRoomResponse(room, targetUserId);
 
     this.roomsGateway?.notifyUserRoomAdded(
       targetUserId,
-      room._id.toString(),
+      roomIdStr,
       roomResponsePayload,
     );
 
-    const addedMemberInfo = roomResponsePayload.members.find(
-      (m) => m.userId === targetUserId,
+    const addedMemberDoc = room.members.find((m) => m.userId === targetUserId);
+    const addedMemberInfo: RoomMemberResponse = {
+      userId: targetUserId,
+      role: "member",
+      status: "active",
+      joinedAt: (addedMemberDoc?.joinedAt ?? new Date()).toISOString(),
+      ...(addedMemberDoc?.rejoinedAt && {
+        rejoinedAt: addedMemberDoc.rejoinedAt.toISOString(),
+      }),
+      displayName: targetUser.displayName || "Người dùng ẩn danh",
+      avatarUrl: targetUser.avatarUrl || undefined,
+      email: targetUser.email || undefined,
+      supabaseId: targetUserId,
+    };
+
+    // Phát bất đồng bộ qua user_${uid} cho toàn bộ thành viên hiện có trong phòng (kể cả khi chưa join room_${roomId})
+    const existingMemberIds = getActiveRoomMemberUserIds(room).filter(
+      (id) => id !== targetUserId,
     );
-    this.roomsGateway?.notifyRoomUpdated(room._id.toString(), {
+    this.roomsGateway?.notifyUsersRoomUpdatedAsync(existingMemberIds, {
       type: "member_added",
       addedUserId: targetUserId,
       member: addedMemberInfo,
-      roomId: room._id.toString(),
+      roomId: roomIdStr,
     });
 
     return roomResponsePayload;
@@ -375,7 +395,11 @@ export class RoomMemberService {
       },
     });
 
-    this.roomsGateway.notifyRoomUpdated(roomId, {
+    const recipientUserIds = [
+      ...getActiveRoomMemberUserIds(room),
+      targetUserId,
+    ];
+    this.roomsGateway.notifyUsersRoomUpdatedAsync(recipientUserIds, {
       type: "member_removed",
       removedUserId: targetUserId,
       roomId,
@@ -491,7 +515,8 @@ export class RoomMemberService {
       },
     });
 
-    this.roomsGateway.notifyRoomUpdated(roomId, {
+    const activeMemberIds = getActiveRoomMemberUserIds(room);
+    this.roomsGateway.notifyUsersRoomUpdatedAsync(activeMemberIds, {
       type: "member_role_updated",
       roomId,
       targetUserId,

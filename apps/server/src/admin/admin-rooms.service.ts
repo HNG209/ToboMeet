@@ -302,7 +302,9 @@ export class AdminRoomsService {
       }
     }
 
-    const totalChannels = room.channels?.length || 0;
+    const totalChannels = (room.channels || []).filter(
+      (c: any) => c.isDeleted !== true,
+    ).length;
     const totalMeetings =
       (await this.meetingModel.countDocuments({ roomId }).exec()) || 0;
     const totalMessages =

@@ -10,7 +10,7 @@ import { toast } from "../../lib/toast";
 export default function PersonalMeetingHistoryScreen() {
   const { t } = useTranslation();
   const router = useRouter();
-  const params = useLocalSearchParams<{ meetingCode?: string }>();
+  const params = useLocalSearchParams<{ meetingCode?: string; sessionId?: string }>();
   const { data: profile } = useGetMeQuery();
 
   const [ensurePersonalMeeting, { isLoading }] =
@@ -18,6 +18,15 @@ export default function PersonalMeetingHistoryScreen() {
   const [meetingCode, setMeetingCode] = useState<string>(
     params.meetingCode || "",
   );
+  const [targetSessionId, setTargetSessionId] = useState<string | null>(
+    params.sessionId || null,
+  );
+
+  useEffect(() => {
+    if (params.sessionId) {
+      setTargetSessionId(params.sessionId);
+    }
+  }, [params.sessionId]);
 
   useEffect(() => {
     let mounted = true;
@@ -70,6 +79,8 @@ export default function PersonalMeetingHistoryScreen() {
     <View className="flex-1 bg-slate-50">
       <ChannelSessionsTab
         initialMeetingCode={meetingCode}
+        initialSessionId={targetSessionId}
+        onInitialSessionHandled={() => setTargetSessionId(null)}
         userId={profile?.supabaseId || ""}
         title={t(
           "settings.personal_meeting.history_title",

@@ -483,16 +483,24 @@ export class NotificationsService {
         channelIds.forEach((id) => id && targetChannelIds.add(id.toString()));
       }
 
-      // Tìm thông tin các kênh tương ứng trong room.channels
-      const matchingChannels = (room.channels || []).filter((c: any) =>
+      // Tìm thông tin các kênh đang hoạt động tương ứng trong room.channels
+      const activeChannels = (room.channels || []).filter(
+        (c: any) => c.isDeleted !== true,
+      );
+      const matchingChannels = activeChannels.filter((c: any) =>
         targetChannelIds.has(c._id?.toString()),
       );
+
+      // Nếu thông báo gắn với kênh cụ thể nhưng toàn bộ kênh đó đã bị xóa mềm -> không gửi
+      if (targetChannelIds.size > 0 && matchingChannels.length === 0) {
+        return { roomName: room.name || "", channelName: "", recipientUserIds: [] };
+      }
 
       // Kênh đại diện để hiển thị tên trên thông báo
       const primaryChannel =
         matchingChannels[0] ||
         (channelId
-          ? (room.channels || []).find((c: any) => c._id?.toString() === channelId)
+          ? activeChannels.find((c: any) => c._id?.toString() === channelId)
           : undefined);
       const channelName = primaryChannel?.name || "";
 

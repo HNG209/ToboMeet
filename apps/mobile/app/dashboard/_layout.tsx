@@ -54,11 +54,11 @@ function DashboardTabs() {
           tabBarHideOnKeyboard: true,
         }}
       >
-        {/* Tab 1: Nhóm */}
+        {/* Tab 1: Phòng */}
         <Tabs.Screen
           name="index"
           options={{
-            title: t("dashboard.tab_rooms", "Nhóm"),
+            title: t("dashboard.tab_rooms", "Phòng"),
             tabBarIcon: ({ color, size }) => (
               <Feather name="video" size={size} color={color} />
             ),

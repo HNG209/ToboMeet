@@ -10,7 +10,6 @@ import {
   Loader2,
   Clock,
   User,
-  Calendar,
   Sparkles,
   Info,
   RefreshCw,
@@ -63,11 +62,8 @@ export default function MeetingSummaryCard({
         `## ${t("session_summary_action_items")}\n` +
           summary.actionItems
             .map((item) => {
-              const meta: string[] = [];
-              if (item.assignee) meta.push(`@${item.assignee}`);
-              if (item.dueDate) meta.push(`[${item.dueDate}]`);
-              const metaStr = meta.length > 0 ? ` (${meta.join(", ")})` : "";
-              return `- [ ] ${item.task}${metaStr}`;
+              const metaStr = item.assignee ? ` (@${item.assignee})` : "";
+              return `- ${item.task}${metaStr}`;
             })
             .join("\n"),
       );
@@ -96,12 +92,6 @@ export default function MeetingSummaryCard({
               <h3 className="text-sm font-bold text-slate-900">
                 {t("session_summary_title")}
               </h3>
-              {status === "completed" && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-                  <CheckCircle2 size={12} />
-                  <span>{t("session_summary_completed_badge")}</span>
-                </span>
-              )}
               {status === "processing" && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200/60">
                   <Loader2 size={12} className="animate-spin" />
@@ -242,11 +232,7 @@ export default function MeetingSummaryCard({
                       className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 hover:bg-slate-50/60 transition-colors"
                     >
                       <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                        <span className="w-4 h-4 mt-0.5 rounded border border-slate-300 text-transparent flex items-center justify-center shrink-0">
-                          {item.status === "completed" && (
-                            <Check size={12} className="text-emerald-600 stroke-[3]" />
-                          )}
-                        </span>
+                        <span className="w-1.5 h-1.5 mt-1.5 rounded-full bg-emerald-500 shrink-0" />
                         <p className="text-xs font-medium text-slate-800 leading-snug break-words">
                           {item.task}
                         </p>
@@ -261,13 +247,6 @@ export default function MeetingSummaryCard({
                         ) : (
                           <span className="text-[11px] text-slate-400 italic">
                             {t("session_summary_unassigned")}
-                          </span>
-                        )}
-
-                        {item.dueDate && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-50 text-slate-600 border border-slate-200 font-mono">
-                            <Calendar size={11} className="text-slate-400" />
-                            <span>{item.dueDate}</span>
                           </span>
                         )}
                       </div>

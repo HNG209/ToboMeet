@@ -214,6 +214,21 @@ export class RoomsController {
     );
   }
 
+  /**
+   * DELETE /api/rooms/:id/channels/:channelId — Xóa mềm kênh (chỉ chủ phòng)
+   */
+  @Delete(":id/channels/:channelId")
+  @Roles("owner")
+  @UseGuards(SupabaseGuard, ChannelRoleGuard)
+  async deleteChannel(
+    @Param("id") roomId: string,
+    @Param("channelId") channelId: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    const userId = req.user.id;
+    return this.roomChannelService.deleteChannel(userId, roomId, channelId);
+  }
+
 
   /**
    * PUT /api/rooms/:id/channels/:channelId/members/:targetUserId/role — Thay đổi vai trò trong kênh

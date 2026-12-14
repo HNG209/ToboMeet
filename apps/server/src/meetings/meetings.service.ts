@@ -83,7 +83,6 @@ export class MeetingsService {
    */
   private async findOrCreateOngoingSession(
     meetingCode: string,
-    isE2EE = false,
   ): Promise<string> {
     const existing = await this.sessionModel
       .findOne({ meetingCode, status: "ongoing" })
@@ -96,7 +95,6 @@ export class MeetingsService {
       const created = await this.sessionModel.create({
         meetingCode,
         status: "ongoing",
-        isE2EE: Boolean(isE2EE),
       });
       return created._id.toString();
     } catch {
@@ -190,7 +188,7 @@ export class MeetingsService {
         meeting.type === "channel" && meeting.roomId
           ? this.roomModel
               .findById(meeting.roomId)
-              .select("name ownerId channels members")
+              .select("name ownerId channels members isDeleted")
               .lean()
               .exec()
           : Promise.resolve(null),
@@ -211,7 +209,7 @@ export class MeetingsService {
         livekitRoom
           ? this.sessionModel
               .findOne({ meetingCode: meeting.meetingCode, status: "ongoing" })
-              .select("_id isE2EE")
+              .select("_id")
               .lean()
               .exec()
           : Promise.resolve(null),
@@ -232,12 +230,18 @@ export class MeetingsService {
         ? `Cuộc họp cá nhân của ${ownerName}`
         : "Cuộc họp cá nhân";
     } else if (meeting.type === "channel") {
-      if (roomDoc) {
-        const channel = roomDoc.channels?.find(
-          (c: any) => c._id?.toString() === meeting.channelId?.toString(),
-        );
-        channelName = channel?.name || roomDoc.name || "Kênh";
+      if (!roomDoc || roomDoc.isDeleted === true) {
+        throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
       }
+      const channel = roomDoc.channels?.find(
+        (c: any) =>
+          c._id?.toString() === meeting.channelId?.toString() &&
+          c.isDeleted !== true,
+      );
+      if (!channel) {
+        throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
+      }
+      channelName = channel.name || roomDoc.name || "Kênh";
       roomTitle = channelName || "Cuộc họp kênh";
     }
 
@@ -354,7 +358,6 @@ export class MeetingsService {
 
             currentSessionId = await this.findOrCreateOngoingSession(
               meeting.meetingCode,
-              Boolean(isE2EE),
             );
             didStartNewMeeting = true;
           } else {
@@ -412,18 +415,17 @@ export class MeetingsService {
         );
       }
 
-      // Kiểm tra & bổ sung metadata còn thiếu (chỉ gọi updateRoomMetadata nếu thực sự thiếu)
+      // Kiểm tra & bổ sung metadata còn thiếu (đọc trạng thái E2EE trực tiếp từ LiveKit room metadata)
       const hasActiveMls = this.meetingsGateway.hasActiveMlsGroup(
         meeting.meetingCode,
       );
-      const sessionIsE2EE = Boolean((initialOngoingSession as any)?.isE2EE);
-      let roomIsE2EE = hasActiveMls || sessionIsE2EE;
+      let roomIsE2EE = hasActiveMls;
       try {
         let meta: any = {};
         if (livekitRoom.metadata) {
           meta = JSON.parse(livekitRoom.metadata);
           if (typeof meta.isE2EE === "boolean") {
-            roomIsE2EE = meta.isE2EE || hasActiveMls || sessionIsE2EE;
+            roomIsE2EE = meta.isE2EE;
           }
         }
 
@@ -485,10 +487,10 @@ export class MeetingsService {
       });
     }
 
-    // Waiting room logic (bỏ qua phòng chờ nếu được chỉ định hoặc đang chuyển thiết bị từ trạng thái đã vào phòng)
+    // Waiting room & E2EE logic (đọc trực tiếp từ LiveKit room metadata)
     const shouldSkipWaitingRoom = skipWaitingRoom || isSwitchingFromJoined;
     let isWaitingRoomEnabled = false;
-    let isRoomE2EE = Boolean(isE2EE);
+    let isRoomE2EE = didStartNewMeeting ? Boolean(isE2EE) : false;
 
     if (livekitRoom?.metadata) {
       try {
@@ -502,11 +504,11 @@ export class MeetingsService {
       } catch {}
     }
 
-    // Bảo toàn trạng thái E2EE nếu phòng đã có nhóm MLS hoạt động hoặc phiên hiện tại đã bật E2EE
+    // Fallback an toàn nếu phòng đã có nhóm MLS hoạt động nhưng metadata chưa có trường isE2EE
     if (
       !didStartNewMeeting &&
-      (this.meetingsGateway.hasActiveMlsGroup(meeting.meetingCode) ||
-        Boolean((initialOngoingSession as any)?.isE2EE))
+      !isRoomE2EE &&
+      this.meetingsGateway.hasActiveMlsGroup(meeting.meetingCode)
     ) {
       isRoomE2EE = true;
     }
@@ -768,20 +770,25 @@ export class MeetingsService {
 
     const room = await this.roomModel
       .findById(meeting.roomId)
-      .select("name ownerId channels members")
+      .select("name ownerId channels members isDeleted")
       .lean()
       .exec();
-    if (!room) {
+    if (!room || room.isDeleted === true) {
       return { canStart: false, reason: "ROOM_NOT_FOUND" };
+    }
+
+    const channel = room.channels?.find(
+      (c: any) =>
+        c._id?.toString() === meeting.channelId?.toString() &&
+        c.isDeleted !== true,
+    );
+    if (!channel) {
+      return { canStart: false, reason: "CHANNEL_NOT_FOUND" };
     }
 
     const role = this.getUserRoleInChannel(room as any, meeting.channelId, userId);
     const allowed = role === "owner" || role === "admin" || role === "member";
-
-    const channel = room.channels?.find(
-      (c: any) => c._id?.toString() === meeting.channelId?.toString(),
-    );
-    const channelName = channel?.name || room.name;
+    const channelName = channel.name || room.name;
 
     return {
       canStart: allowed,
@@ -808,10 +815,10 @@ export class MeetingsService {
     // Channel meeting
     const room = await this.roomModel
       .findById(meeting.roomId)
-      .select("ownerId channels members")
+      .select("ownerId channels members isDeleted")
       .lean()
       .exec();
-    if (!room) {
+    if (!room || room.isDeleted === true) {
       return { role: "guest", hasAdminPowers: false };
     }
 
@@ -829,6 +836,24 @@ export class MeetingsService {
     channelId: string,
     userId: string,
   ): Promise<{ meetingCode: string }> {
+    // Luôn kiểm tra phòng & kênh còn hoạt động (chặn kênh đã xóa mềm)
+    const room = await this.roomModel
+      .findOne({ _id: roomId, isDeleted: { $ne: true } })
+      .select("ownerId channels members isDeleted")
+      .lean()
+      .exec();
+    if (!room) {
+      throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
+    }
+
+    const activeChannel = room.channels?.find(
+      (c: any) =>
+        c._id?.toString() === channelId.toString() && c.isDeleted !== true,
+    );
+    if (!activeChannel) {
+      throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
+    }
+
     // Tìm meeting hiện có
     let meeting = await this.meetingModel
       .findOne({ roomId, channelId, type: "channel" })
@@ -839,15 +864,6 @@ export class MeetingsService {
     }
 
     // Chưa có → kiểm tra quyền tạo
-    const room = await this.roomModel
-      .findById(roomId)
-      .select("ownerId channels members")
-      .lean()
-      .exec();
-    if (!room) {
-      throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
-    }
-
     const role = this.getUserRoleInChannel(room as any, channelId, userId);
     if (role === "guest") {
       throw new AppException(ErrorCode.INVALID_PERMISSION);
@@ -1032,13 +1048,17 @@ export class MeetingsService {
         throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
       }
 
-      const room = await this.roomModel.findById(meeting.roomId).exec();
+      const room = await this.roomModel
+        .findOne({ _id: meeting.roomId, isDeleted: { $ne: true } })
+        .exec();
       if (!room) {
         throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
       }
 
       const channel = room.channels.find(
-        (c) => c._id?.toString() === meeting.channelId?.toString(),
+        (c) =>
+          c._id?.toString() === meeting.channelId?.toString() &&
+          c.isDeleted !== true,
       );
       if (!channel) {
         throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
@@ -1342,6 +1362,24 @@ export class MeetingsService {
    * (Nâng cấp: Xác thực trạng thái thực tế trực tiếp từ LiveKit)
    */
   async getActiveMeeting(roomId: string, channelId: string) {
+    // Kiểm tra phòng và kênh còn hoạt động (chặn kênh đã xóa mềm)
+    const room = await this.roomModel
+      .findOne({ _id: roomId, isDeleted: { $ne: true } })
+      .select("channels")
+      .lean()
+      .exec();
+    const activeChannel = room?.channels?.find(
+      (c: any) =>
+        c._id?.toString() === channelId.toString() && c.isDeleted !== true,
+    );
+    if (!activeChannel) {
+      return {
+        isOngoing: false,
+        meetingCode: null,
+        hostId: null,
+      };
+    }
+
     const meeting = await this.meetingModel
       .findOne({
         roomId,
@@ -1691,10 +1729,11 @@ export class MeetingsService {
     channelId: string,
     userId: string,
   ): string {
-    if (!room) return "guest";
+    if (!room || room.isDeleted === true) return "guest";
 
-    const channel = room.channels.find(
-      (c) => c._id?.toString() === channelId.toString(),
+    const channel = room.channels?.find(
+      (c) =>
+        c._id?.toString() === channelId.toString() && c.isDeleted !== true,
     );
     if (!channel) return "guest";
 
@@ -1790,6 +1829,21 @@ export class MeetingsService {
         meetingCode: meeting.meetingCode,
       });
     }
+  }
+
+  /**
+   * Kết thúc cuộc họp đang diễn ra của một kênh khi kênh đó bị xóa mềm
+   */
+  async endChannelMeetingIfActive(roomId: string, channelId: string) {
+    const meeting = await this.meetingModel
+      .findOne({ roomId, channelId, type: "channel" })
+      .select("meetingCode")
+      .lean()
+      .exec();
+    if (!meeting?.meetingCode) return;
+
+    await this.endMeetingByCode(meeting.meetingCode);
+    await this.forceDeleteLiveKitRoom(meeting.meetingCode);
   }
 
   /**

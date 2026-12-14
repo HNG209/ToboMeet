@@ -13,6 +13,10 @@ import { assignmentsApi } from "@/lib/redux/api/assignmentsApi";
 interface UseRoomUpdateListenerOptions {
   /** Callback khi user hiện tại vừa rời kênh thành công — để component switch sang kênh khác */
   onUserLeftChannel?: (channelId: string) => void;
+  /** Callback khi một kênh bị chủ phòng xóa mềm */
+  onChannelDeleted?: (channelId: string, channelName?: string, deletedBy?: string) => void;
+  /** Callback khi một kênh được đổi tên */
+  onChannelRenamed?: (channelId: string, newName: string) => void;
 }
 
 export function useRoomUpdateListener(
@@ -40,6 +44,8 @@ export function useRoomUpdateListener(
   const invalidateRoomListRef = useRef(invalidateRoomList);
   const invalidateRoomRef = useRef(invalidateRoom);
   const onUserLeftChannelRef = useRef(options?.onUserLeftChannel);
+  const onChannelDeletedRef = useRef(options?.onChannelDeleted);
+  const onChannelRenamedRef = useRef(options?.onChannelRenamed);
   const tRef = useRef(t);
   const dispatchRef = useRef(dispatch);
   const userIdRef = useRef(userId);
@@ -50,6 +56,8 @@ export function useRoomUpdateListener(
   useEffect(() => { invalidateRoomListRef.current = invalidateRoomList; }, [invalidateRoomList]);
   useEffect(() => { invalidateRoomRef.current = invalidateRoom; }, [invalidateRoom]);
   useEffect(() => { onUserLeftChannelRef.current = options?.onUserLeftChannel; }, [options?.onUserLeftChannel]);
+  useEffect(() => { onChannelDeletedRef.current = options?.onChannelDeleted; }, [options?.onChannelDeleted]);
+  useEffect(() => { onChannelRenamedRef.current = options?.onChannelRenamed; }, [options?.onChannelRenamed]);
   useEffect(() => { tRef.current = t; }, [t]);
   useEffect(() => { dispatchRef.current = dispatch; }, [dispatch]);
   useEffect(() => { userIdRef.current = userId; }, [userId]);
@@ -74,6 +82,82 @@ export function useRoomUpdateListener(
       socket.connect();
     }
 
+    /**
+     * Lắng nghe sự kiện `user_room_updated` (gửi qua user_${userId}) cho các phản hồi UI
+     * khi người dùng đang mở đúng phòng hiện tại (cache đã được cập nhật toàn cục ở useUserRoomSyncSocket).
+     */
+    const handleUserRoomUiEffects = (data: any) => {
+      if (!data || !data.type || data.roomId !== roomId) return;
+      const currentUserId = userIdRef.current;
+
+      switch (data.type) {
+        case "channel_deleted":
+          if (data.channelId && onChannelDeletedRef.current) {
+            onChannelDeletedRef.current(
+              data.channelId,
+              data.channelName,
+              data.deletedBy,
+            );
+          }
+          break;
+
+        case "channel_renamed":
+          if (data.channelId && data.name && onChannelRenamedRef.current) {
+            onChannelRenamedRef.current(data.channelId, data.name);
+          }
+          break;
+
+        case "member_joined":
+          if (data.member?.displayName) {
+            toast.success(`${data.member.displayName} vừa tham gia phòng`);
+          }
+          break;
+
+        case "ownership_transferred":
+          if (data.newOwnerId === currentUserId) {
+            toast.success(
+              tRef.current("toast_transfer_new_owner", {
+                role: "Leader",
+                defaultValue: "Bạn đã trở thành Quản lý / Trưởng nhóm mới của phòng!",
+              }),
+            );
+          } else if (data.previousOwnerId !== currentUserId) {
+            toast.info(
+              tRef.current("toast_transfer_info", {
+                defaultValue: "Quyền quản lý phòng vừa được chuyển giao.",
+              }),
+            );
+          }
+          break;
+
+        case "channel_member_removed":
+          if (data.targetUserId === currentUserId) {
+            toast.warning(
+              tRef.current("toast_remove_from_private_channel_warning", {
+                defaultValue: "Bạn không còn quyền truy cập kênh riêng tư này.",
+              }),
+            );
+          }
+          break;
+
+        case "channel_member_left":
+          if (data.userId === currentUserId) {
+            if (onUserLeftChannelRef.current) {
+              onUserLeftChannelRef.current(data.channelId);
+            }
+            toast.success(
+              tRef.current("toast_leave_channel_success", {
+                defaultValue: "Bạn đã rời khỏi kênh thành công.",
+              }),
+            );
+          }
+          break;
+
+        default:
+          break;
+      }
+    };
+
     const handleRoomUpdated = (data: any) => {
       if (!data || !data.type) return;
       const currentUserId = userIdRef.current;
@@ -85,8 +169,12 @@ export function useRoomUpdateListener(
 
         case "member_left":
           removeMemberRef.current(data.roomId, data.leftUserId);
-          invalidateRoomRef.current(roomId);
-          invalidateRoomListRef.current();
+          break;
+
+        case "member_added":
+          if (data.member) {
+            addMemberRef.current(data.roomId, data.member);
+          }
           break;
 
         case "member_joined":
@@ -225,6 +313,7 @@ export function useRoomUpdateListener(
     };
 
     socket.on("room_updated", handleRoomUpdated);
+    socket.on("user_room_updated", handleUserRoomUiEffects);
     socket.on("assignment_submission_deleted", handleSubmissionDeletedGlobal);
     socket.on("assignment_created", handleAssignmentEventGlobal);
     socket.on("assignment_published", handleAssignmentEventGlobal);
@@ -238,6 +327,7 @@ export function useRoomUpdateListener(
       socket.emit("leave_room", roomId);
       socket.off("connect", joinRoomSocket);
       socket.off("room_updated", handleRoomUpdated);
+      socket.off("user_room_updated", handleUserRoomUiEffects);
       socket.off("assignment_submission_deleted", handleSubmissionDeletedGlobal);
       socket.off("assignment_created", handleAssignmentEventGlobal);
       socket.off("assignment_published", handleAssignmentEventGlobal);

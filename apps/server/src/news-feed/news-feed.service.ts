@@ -138,13 +138,15 @@ export class NewsFeedService {
       userId,
     );
 
-    if (allowedUserIds.has(room.ownerId)) {
-      return { room, member };
+    const channel = room.channels.find(
+      (c) => c._id?.toString() === channelId && c.isDeleted !== true,
+    );
+    if (!channel) {
+      throw new NotFoundException("Kênh không tồn tại hoặc đã bị xóa");
     }
 
-    const channel = room.channels.find((c) => c._id?.toString() === channelId);
-    if (!channel) {
-      throw new NotFoundException("Kênh không tồn tại");
+    if (allowedUserIds.has(room.ownerId)) {
+      return { room, member, channel };
     }
 
     if (channel.isPrivate) {
@@ -333,13 +335,10 @@ export class NewsFeedService {
    * Tạo bài viết mới
    */
   async createPost(userId: string, dto: CreatePostDto) {
-    const { room } = await this.checkChannelAccess(
+    const { room, channel } = await this.checkChannelAccess(
       dto.roomId,
       dto.channelId,
       userId,
-    );
-    const channel = room.channels.find(
-      (c) => c._id?.toString() === dto.channelId,
     );
 
     if (
@@ -777,7 +776,11 @@ export class NewsFeedService {
       throw new NotFoundException("Bài viết không tồn tại");
     }
 
-    await this.checkRoomMember(post.roomId, userId);
+    if (post.channelId) {
+      await this.checkChannelAccess(post.roomId, post.channelId, userId);
+    } else {
+      await this.checkRoomMember(post.roomId, userId);
+    }
 
     const userIds = post.reactions.map((r) => r.userId);
     const users = await this.userModel

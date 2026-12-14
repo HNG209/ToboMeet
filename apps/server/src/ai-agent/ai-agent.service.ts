@@ -140,9 +140,10 @@ export class AiAgentService {
       const isOwner = room.ownerId === userId;
       return (room.channels || []).filter(
         (ch: any) =>
-          !ch.isPrivate ||
-          isOwner ||
-          (ch.members || []).some((m: any) => m.userId === userId),
+          ch.isDeleted !== true &&
+          (!ch.isPrivate ||
+            isOwner ||
+            (ch.members || []).some((m: any) => m.userId === userId)),
       );
     };
 

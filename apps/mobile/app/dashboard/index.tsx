@@ -111,7 +111,7 @@ export default function DashboardScreen() {
     <View className="flex-1 bg-slate-50">
       {/* Header đồng bộ (Teams style) */}
       <DashboardHeader
-        title={t("dashboard.tab_rooms", "Nhóm")}
+        title={t("dashboard.tab_rooms", "Phòng")}
         rightAction={
           <TouchableOpacity
             onPress={() => {

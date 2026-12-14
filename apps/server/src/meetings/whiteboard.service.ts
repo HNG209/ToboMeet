@@ -164,6 +164,22 @@ export class WhiteboardService {
       throw new AppException(ErrorCode.MEETING_NOT_FOUND);
     }
 
+    if (meeting.type === "channel" && meeting.roomId && meeting.channelId) {
+      const room = await this.roomModel
+        .findOne({ _id: meeting.roomId, isDeleted: { $ne: true } })
+        .select("channels")
+        .lean()
+        .exec();
+      const activeChannel = room?.channels?.find(
+        (c: any) =>
+          c._id?.toString() === meeting.channelId?.toString() &&
+          c.isDeleted !== true,
+      );
+      if (!activeChannel) {
+        throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
+      }
+    }
+
     return this.evaluateWhiteboardAccess(meeting, userId);
   }
 
@@ -175,15 +191,25 @@ export class WhiteboardService {
     channelId: string,
     userId: string,
   ): Promise<WhiteboardAccessResponse> {
+    const room = await this.roomModel
+      .findOne({ _id: roomId, isDeleted: { $ne: true } })
+      .exec();
+    if (!room) {
+      throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
+    }
+
+    const activeChannel = room.channels?.find(
+      (c) => c._id?.toString() === channelId.toString() && c.isDeleted !== true,
+    );
+    if (!activeChannel) {
+      throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
+    }
+
     const meeting = await this.meetingModel
       .findOne({ roomId, channelId, type: "channel" })
       .exec();
 
     if (!meeting) {
-      const room = await this.roomModel.findById(roomId).exec();
-      if (!room) {
-        throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
-      }
       const role = this.meetingsService.getUserRoleInChannel(
         room,
         channelId,

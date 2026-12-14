@@ -1308,7 +1308,17 @@
     "not_a_member_anymore": "You are no longer a member of this room",
     "user_already_in_room": "This user is already a member of the room",
     "user_already_in_channel": "This user is already a member of the channel",
-    "channel_role": "Channel Role"
+    "channel_role": "Channel Role",
+    "delete_channel": "Delete Channel",
+    "delete_channel_confirm_title": "Delete Channel",
+    "delete_channel_confirm_subtitle": "Confirm channel deletion",
+    "delete_channel_confirm_desc": "Are you sure you want to delete channel <strong>#{name}</strong>? All operations in this channel will be disabled and members will no longer be able to access it.",
+    "delete_channel_cancel": "Cancel",
+    "delete_channel_action": "Delete Channel",
+    "delete_channel_loading": "Deleting...",
+    "toast_delete_channel_success": "Channel deleted successfully.",
+    "toast_channel_deleted_by_owner": "Channel #{name} was deleted by the room owner.",
+    "delete_channel_error": "Unable to delete channel"
   },
   "admin": {
     "title": "System Overview",

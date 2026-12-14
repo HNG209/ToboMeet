@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import { View, Text, TouchableOpacity, ScrollView, Modal } from "react-native";
 import { Feather } from "@expo/vector-icons";
 import { useTranslation } from "react-i18next";
@@ -18,6 +18,7 @@ interface RoomLeftDrawerProps {
   onManagePrivateChannel: (channel: ChannelResponse) => void;
   onLeaveChannel?: (channel: ChannelResponse) => void;
   onRenameChannel?: (channel: ChannelResponse) => void;
+  onDeleteChannel?: (channel: ChannelResponse) => void;
   onOpenGroupActions: () => void;
   onCopyLink: () => void;
   onGoBack: () => void;
@@ -36,6 +37,7 @@ export default function RoomLeftDrawer({
   onManagePrivateChannel,
   onLeaveChannel,
   onRenameChannel,
+  onDeleteChannel,
   onOpenGroupActions,
   onCopyLink,
   onGoBack,
@@ -46,6 +48,23 @@ export default function RoomLeftDrawer({
   // Trạng thái này chỉ dùng trong Left Drawer nên được chuyển vào đây
   const [isChannelsExpanded, setIsChannelsExpanded] = useState(true);
   const [selectedChannelForMenu, setSelectedChannelForMenu] = useState<ChannelResponse | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyPress = () => {
+    onCopyLink();
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      setCopied(false);
+    }, 2000);
+  };
 
   if (!visible || !room) return null;
 
@@ -225,24 +244,39 @@ export default function RoomLeftDrawer({
 
 
         {/* Drawer Footer - Room Code */}
-        <View className="p-4 pb-8 border-t border-slate-100 bg-slate-50">
-          <Text className="text-sm font-bold text-slate-400 uppercase tracking-wider mb-2">
+        <View className="px-4 py-3 border-t border-slate-100 bg-slate-50/80">
+          <Text className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
             {t("room.room_code")}
           </Text>
-          <View className="bg-white border border-slate-200 rounded-2xl p-2.5 flex-row items-center justify-between shadow-sm">
-            <View className="flex-row items-center pl-2">
-              <Text className="text-slate-300 font-bold text-base mr-1">#</Text>
-              <Text className="text-slate-800 font-bold text-base">
+          <View className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex-row items-center justify-between shadow-xs">
+            <View className="flex-row items-center pl-1">
+              <Text className="text-slate-300 font-bold text-sm mr-1">#</Text>
+              <Text className="text-slate-800 font-bold text-sm tracking-wider">
                 {room.code}
               </Text>
             </View>
             <TouchableOpacity
-              onPress={onCopyLink}
-              className="bg-slate-50/50 border border-slate-200/80 px-3 py-2 rounded-xl flex-row items-center gap-1 active:bg-slate-100"
+              onPress={handleCopyPress}
+              activeOpacity={0.75}
+              className={`px-2.5 py-1.5 rounded-lg border flex-row items-center gap-1.5 ${
+                copied
+                  ? "bg-emerald-50 border-emerald-200"
+                  : "bg-slate-50 border-slate-200/80 active:bg-slate-100"
+              }`}
             >
-              <Feather name="copy" size={14} color="#64748B" />
-              <Text className="text-xs text-[#64748B] font-bold">
-                {t("room.copy_code")}
+              <Feather
+                name={copied ? "check" : "copy"}
+                size={13}
+                color={copied ? "#059669" : "#64748B"}
+              />
+              <Text
+                className={`text-xs font-semibold ${
+                  copied ? "text-emerald-600" : "text-[#64748B]"
+                }`}
+              >
+                {copied
+                  ? t("room.copied", { defaultValue: "Đã sao chép" })
+                  : t("room.copy_code")}
               </Text>
             </TouchableOpacity>
           </View>
@@ -317,6 +351,31 @@ export default function RoomLeftDrawer({
                 </Text>
               </TouchableOpacity>
             )}
+
+            {/* Xóa kênh (Chỉ Chủ phòng và không phải kênh mặc định) */}
+            {isOwner &&
+              !(
+                room.channels?.findIndex(
+                  (c) => c._id === selectedChannelForMenu?._id,
+                ) === 0 || selectedChannelForMenu?.name === "General"
+              ) &&
+              onDeleteChannel && (
+                <TouchableOpacity
+                  onPress={() => {
+                    const channel = selectedChannelForMenu;
+                    setSelectedChannelForMenu(null);
+                    if (channel) {
+                      onDeleteChannel(channel);
+                    }
+                  }}
+                  className="flex-row items-center gap-4 py-4 border-b border-slate-100/80"
+                >
+                  <Feather name="trash-2" size={18} color="#EF4444" />
+                  <Text className="text-red-500 text-base font-semibold">
+                    Xóa kênh
+                  </Text>
+                </TouchableOpacity>
+              )}
 
             {/* Rời khỏi kênh */}
             {selectedChannelForMenu?.isPrivate &&

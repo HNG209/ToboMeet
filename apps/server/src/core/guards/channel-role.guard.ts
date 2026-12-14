@@ -16,7 +16,7 @@ export class ChannelRoleGuard implements CanActivate {
     private reflector: Reflector,
     @InjectModel(Room.name) private roomModel: Model<RoomDocument>,
     @InjectModel(User.name) private userModel: Model<UserDocument>,
-  ) {}
+  ) { }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest();
@@ -26,13 +26,22 @@ export class ChannelRoleGuard implements CanActivate {
 
     if (!userId || !roomId || !channelId) return false;
 
-    // Lấy thông tin phòng
-    const room = await this.roomModel.findById(roomId);
-    if (!room) return false;
+    // Lấy thông tin phòng (chặn phòng đã bị xóa mềm)
+    const room = await this.roomModel.findOne({
+      _id: roomId,
+      isDeleted: { $ne: true },
+    });
+    if (!room) {
+      throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
+    }
 
-    // Lấy thông tin kênh
-    const channel = room.channels.find((c) => c._id?.toString() === channelId);
-    if (!channel) return false;
+    // Lấy thông tin kênh (chặn kênh đã bị xóa mềm)
+    const channel = room.channels.find(
+      (c) => c._id?.toString() === channelId && c.isDeleted !== true,
+    );
+    if (!channel) {
+      throw new AppException(ErrorCode.ROOM_OR_CHANNEL_NOT_FOUND);
+    }
 
     // Tìm thông tin User để lấy cả supabaseId và MongoDB _id
     const userDoc = await this.userModel.findOne({ supabaseId: userId });
@@ -43,7 +52,13 @@ export class ChannelRoleGuard implements CanActivate {
 
     // Định danh cấp độ phòng
     const isRoomOwner = allowedUserIds.includes(room.ownerId?.toString());
-    const roomMember = room.members.find((m) => m.userId && allowedUserIds.includes(m.userId.toString()));
+    const roomMember = room.members.find(
+      (m) =>
+        m.userId &&
+        allowedUserIds.includes(m.userId.toString()) &&
+        m.status !== "removed" &&
+        m.status !== "left",
+    );
     const normalizedRoomRole = roomMember ? normalizeRole(roomMember.role) : "guest";
     const isRoomLeader = isRoomOwner || normalizedRoomRole === "owner";
     const isRoomAdmin = normalizedRoomRole === "admin";
@@ -74,8 +89,6 @@ export class ChannelRoleGuard implements CanActivate {
       // Tự động kế thừa role từ cấp phòng (room member)
       userChannelRole = normalizedRoomRole;
     }
-
-
 
     const requiredRoles = this.reflector.getAllAndOverride<string[]>(
       ROLES_KEY,

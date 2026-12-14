@@ -23,7 +23,11 @@ import {
 import { RoomsGateway } from "./rooms.gateway";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { normalizeRole } from "./helpers/room-role.helper";
-import { mapToRoomResponse } from "./helpers/room.helper";
+import {
+  getActiveRoomMemberUserIds,
+  isChannelActive,
+  mapToRoomResponse,
+} from "./helpers/room.helper";
 import { MeetingsService } from "../meetings/meetings.service";
 
 @Injectable()
@@ -162,9 +166,10 @@ export class RoomsService {
       room.members[operatorIdx].role = "member";
     }
 
-    // Xử lý đồng bộ quyền ở cấp độ Kênh
+    // Xử lý đồng bộ quyền ở cấp độ Kênh (bỏ qua kênh đã xóa mềm)
     if (room.channels && Array.isArray(room.channels)) {
       room.channels.forEach((channel) => {
+        if (!isChannelActive(channel)) return;
         if (!channel.members) channel.members = [];
 
         // Xử lý cho Owner Cũ (Đảm bảo không mất quyền vào kênh Private)
@@ -203,6 +208,7 @@ export class RoomsService {
       if (room.channels && Array.isArray(room.channels)) {
         const syncPromises = [];
         room.channels.forEach((channel) => {
+          if (!isChannelActive(channel)) return;
           const channelIdStr = channel._id.toString();
 
           // Nâng quyền người nhận lên thành "owner"
@@ -253,13 +259,16 @@ export class RoomsService {
     });
 
     const updatedRoomPayload = mapToRoomResponse(room);
-    this.roomsGateway.notifyRoomUpdated(roomId, {
-      type: "ownership_transferred",
-      roomId,
-      previousOwnerId: operatorId,
-      newOwnerId,
-      room: updatedRoomPayload,
-    });
+    this.roomsGateway.notifyUsersRoomUpdatedAsync(
+      getActiveRoomMemberUserIds(room),
+      {
+        type: "ownership_transferred",
+        roomId,
+        previousOwnerId: operatorId,
+        newOwnerId,
+        room: updatedRoomPayload,
+      },
+    );
   }
 
   /**
@@ -382,8 +391,11 @@ export class RoomsService {
       email: userInfo?.email || undefined,
     };
 
-    // Phát sự kiện qua Socket cho các client đang ở trong phòng
-    this.roomsGateway.notifyRoomUpdated(room._id.toString(), {
+    // Phát sự kiện bất đồng bộ qua user_${uid} cho các thành viên khác trong phòng (kể cả khi chưa join room_${roomId})
+    const otherActiveMemberIds = getActiveRoomMemberUserIds(room).filter(
+      (id) => id !== userId,
+    );
+    this.roomsGateway.notifyUsersRoomUpdatedAsync(otherActiveMemberIds, {
       type: "member_joined",
       roomId: room._id.toString(),
       member: newMemberPayload,
@@ -489,8 +501,9 @@ export class RoomsService {
     room.markModified("members");
     await room.save();
 
-    // Phát tín hiệu realtime cho các thành viên còn lại trong phòng
-    this.roomsGateway.notifyRoomUpdated(roomId, {
+    // Phát tín hiệu realtime bất đồng bộ qua user_${uid} cho các thành viên còn lại trong phòng
+    const remainingMemberIds = getActiveRoomMemberUserIds(room);
+    this.roomsGateway.notifyUsersRoomUpdatedAsync(remainingMemberIds, {
       type: "member_left",
       leftUserId: userId,
       newOwnerId: newOwnerId || null,
@@ -662,12 +675,15 @@ export class RoomsService {
 
     const updatedRoomPayload = mapToRoomResponse(room);
 
-    // Phát tín hiệu socket realtime
-    this.roomsGateway.notifyRoomUpdated(roomId, {
-      type: "room_renamed",
-      roomId,
-      name,
-    });
+    // Phát tín hiệu socket realtime bất đồng bộ qua user_${uid}
+    this.roomsGateway.notifyUsersRoomUpdatedAsync(
+      getActiveRoomMemberUserIds(room),
+      {
+        type: "room_renamed",
+        roomId,
+        name,
+      },
+    );
 
     return updatedRoomPayload;
   }

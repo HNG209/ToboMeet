@@ -196,6 +196,20 @@ export const roomsApi = baseApi.injectEndpoints({
       ],
     }),
 
+    deleteChannel: builder.mutation<
+      RoomResponse,
+      { roomId: string; channelId: string }
+    >({
+      query: ({ roomId, channelId }) => ({
+        url: `/rooms/${roomId}/channels/${channelId}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: (_result, _error, { roomId }) => [
+        { type: "Room", id: roomId },
+        "Room",
+      ],
+    }),
+
     addChannel: builder.mutation<
 
       RoomResponse,
@@ -308,6 +322,7 @@ export const {
   useTransferRoomOwnershipMutation,
   useRenameRoomMutation,
   useRenameChannelMutation,
+  useDeleteChannelMutation,
   useUpdateChannelMemberRoleMutation,
   useAddChannelMemberMutation,
   useRemoveChannelMemberMutation,

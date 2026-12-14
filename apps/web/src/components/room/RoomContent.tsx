@@ -85,8 +85,51 @@ export default function RoomContent({ roomId, userId, onBack }: RoomContentProps
     [room?.channels, activeChannel]
   );
 
+  const handleChannelDeleted = useCallback(
+    (deletedChannelId: string, deletedChannelName?: string, deletedBy?: string) => {
+      const deletedChannelObj = room?.channels?.find(
+        (c: any) => (c._id || c.id) === deletedChannelId,
+      );
+      const isViewingDeleted =
+        (deletedChannelObj && deletedChannelObj.name === activeChannel) ||
+        (deletedChannelName && deletedChannelName === activeChannel);
+
+      if (isViewingDeleted) {
+        setShowChannelMeetingModal(false);
+        const firstRemaining = room?.channels?.find(
+          (c: any) => (c._id || c.id) !== deletedChannelId,
+        );
+        setActiveChannel(firstRemaining?.name || "General");
+      }
+
+      if (deletedBy && deletedBy !== userId) {
+        toast.warning(
+          t("toast_channel_deleted_by_owner", {
+            name: deletedChannelName || deletedChannelObj?.name || "",
+            defaultValue: `Kênh #${deletedChannelName || deletedChannelObj?.name || ""} đã bị chủ phòng xóa.`,
+          }),
+        );
+      }
+    },
+    [room?.channels, activeChannel, userId, t],
+  );
+
+  const handleChannelRenamed = useCallback(
+    (renamedChannelId: string, newName: string) => {
+      const target = room?.channels?.find(
+        (c: any) => (c._id || c.id) === renamedChannelId,
+      );
+      if (target && target.name === activeChannel) {
+        setActiveChannel(newName);
+      }
+    },
+    [room?.channels, activeChannel],
+  );
+
   useRoomUpdateListener(roomId, userId, {
     onUserLeftChannel: handleUserLeftChannel,
+    onChannelDeleted: handleChannelDeleted,
+    onChannelRenamed: handleChannelRenamed,
   });
 
   // Tìm thông tin chi tiết của kênh đang được active

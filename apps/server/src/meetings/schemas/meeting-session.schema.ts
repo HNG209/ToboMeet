@@ -37,12 +37,6 @@ export class MeetingActionItem {
 
   @Prop()
   assignee?: string;
-
-  @Prop()
-  dueDate?: string;
-
-  @Prop({ default: "pending" })
-  status: string;
 }
 
 export const MeetingActionItemSchema =
@@ -81,9 +75,6 @@ export class MeetingSession {
 
   @Prop({ required: true, enum: ["ongoing", "ended"], default: "ongoing" })
   status: string;
-
-  @Prop({ default: false })
-  isE2EE?: boolean;
 
   @Prop({ default: () => `session_${crypto.randomUUID()}` })
   sessionFolder: string;

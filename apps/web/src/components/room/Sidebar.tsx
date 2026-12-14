@@ -12,6 +12,7 @@ import {
   useGetRoomMembersQuery,
   useDisbandRoomMutation,
   useLeaveChannelMutation,
+  useDeleteChannelMutation,
   useRenameRoomMutation,
 } from "@/lib/redux/api/roomsApi";
 import { useGlobalUserSearch } from "@/hooks/useGlobalUserSearch";
@@ -82,9 +83,12 @@ export default function Sidebar({
   const [showAddChannelModal, setShowAddChannelModal] = useState(false);
   const [channelToManage, setChannelToManage] = useState<ChannelResponse | null>(null);
   const [channelToLeave, setChannelToLeave] = useState<any | null>(null);
+  const [channelToDelete, setChannelToDelete] = useState<ChannelResponse | null>(null);
   const [channelToRename, setChannelToRename] = useState<any | null>(null);
   const [leaveChannelMutation, { isLoading: isLeavingChannel }] =
     useLeaveChannelMutation();
+  const [deleteChannelMutation, { isLoading: isDeletingChannel }] =
+    useDeleteChannelMutation();
   const [openChannelMenuId, setOpenChannelMenuId] = useState<string | null>(
     null,
   );
@@ -565,6 +569,22 @@ export default function Sidebar({
                               >
                                 <Edit3 className="w-3.5 h-3.5 text-slate-500" />
                                 <span>{t("rename_channel_title", { defaultValue: "Đổi tên kênh" })}</span>
+                              </button>
+                            )}
+
+                            {/* Nút Xóa kênh: CHỈ hiện cho Chủ phòng (owner) và không phải kênh mặc định */}
+                            {isOwner && !isDefaultChannel && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenChannelMenuId(null);
+                                  setChannelToDelete(channel);
+                                }}
+                                className="w-full text-left px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 text-red-500" />
+                                <span>{t("delete_channel", { defaultValue: "Xóa kênh" })}</span>
                               </button>
                             )}
 
@@ -1275,6 +1295,90 @@ export default function Sidebar({
                     </>
                   ) : (
                     <span>{t("leave_channel_action")}</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* Modal Xác nhận Xóa Kênh (Chỉ Owner) */}
+      {channelToDelete &&
+        isMounted &&
+        createPortal(
+          <div className="fixed inset-0 z-100 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 flex flex-col gap-5 animate-in zoom-in-95 duration-200">
+              <div className="flex items-center gap-3.5 text-red-600">
+                <div className="w-10 h-10 rounded-xl bg-red-50 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-base">
+                    {t("delete_channel_confirm_title", { defaultValue: "Xóa kênh" })} #{channelToDelete.name}?
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {t("delete_channel_confirm_subtitle", { defaultValue: "Hành động này sẽ ẩn kênh khỏi tất cả thành viên" })}
+                  </p>
+                </div>
+              </div>
+
+              <p className="text-sm text-slate-600 leading-relaxed">
+                {t.rich("delete_channel_confirm_desc", {
+                  name: channelToDelete.name,
+                  strong: (chunks) => <strong>{chunks}</strong>,
+                })}
+              </p>
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  disabled={isDeletingChannel}
+                  onClick={() => setChannelToDelete(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                >
+                  {t("delete_channel_cancel", { defaultValue: "Hủy" })}
+                </button>
+                <button
+                  type="button"
+                  disabled={isDeletingChannel}
+                  onClick={async () => {
+                    try {
+                      await deleteChannelMutation({
+                        roomId: room._id,
+                        channelId: channelToDelete._id,
+                      }).unwrap();
+                      toast.success(
+                        t("toast_delete_channel_success", {
+                          defaultValue: "Đã xóa kênh thành công.",
+                        }),
+                      );
+                      if (channelToDelete.name === activeChannel) {
+                        const fallback = room.channels.find(
+                          (c) => c._id !== channelToDelete._id,
+                        );
+                        setActiveChannel(fallback?.name || "General");
+                      }
+                      setChannelToDelete(null);
+                    } catch (err: any) {
+                      toast.error(
+                        err?.data?.message ||
+                        err?.message ||
+                        t("delete_channel_error", {
+                          defaultValue: "Không thể xóa kênh",
+                        }),
+                      );
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-white bg-red-600 hover:bg-red-700 active:scale-95 transition-all shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isDeletingChannel ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{t("delete_channel_loading", { defaultValue: "Đang xóa..." })}</span>
+                    </>
+                  ) : (
+                    <span>{t("delete_channel_action", { defaultValue: "Xóa kênh" })}</span>
                   )}
                 </button>
               </div>

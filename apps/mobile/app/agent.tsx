@@ -17,7 +17,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { Feather } from "@expo/vector-icons";
-import { Bot } from "../components/common/BotIcon";
+import { Bot } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useDispatch } from "react-redux";
@@ -397,6 +397,94 @@ export default function AgentScreen() {
                     ? `Tìm thấy ${count} cuộc họp tương đồng`
                     : "Không tìm thấy cuộc họp phù hợp"}
                 </Text>
+              </View>
+            );
+          }
+
+          if (inv.toolName === "searchMeetingSessions") {
+            const count = inv.result?.matchCount ?? 0;
+            const sessionsFound: any[] = inv.result?.sessions || [];
+            return (
+              <View key={idx} className="gap-1.5">
+                <View className="flex-row items-center bg-sky-50 px-2.5 py-1.5 rounded-lg border border-sky-200">
+                  <Feather name="video" size={13} color="#0284C7" />
+                  <Text className="text-[12px] font-semibold text-sky-700 ml-1.5 flex-1">
+                    {count > 0
+                      ? t("ai_agent.tool_found_sessions", {
+                          count,
+                          defaultValue: `Tìm thấy ${count} phiên họp`,
+                        })
+                      : t("ai_agent.tool_no_sessions", {
+                          defaultValue: "Không tìm thấy phiên họp phù hợp",
+                        })}
+                  </Text>
+                </View>
+
+                {sessionsFound.length > 0 && (
+                  <View className="gap-1.5">
+                    {sessionsFound.slice(0, 3).map((s: any, sIdx: number) => {
+                      const canJumpRoom = Boolean(s.roomId && s.channelId);
+                      const canJumpPersonal = Boolean(!canJumpRoom && s.sessionId);
+                      const canJump = canJumpRoom || canJumpPersonal;
+                      return (
+                        <TouchableOpacity
+                          key={s.sessionId || `sess-${sIdx}`}
+                          disabled={!canJump}
+                          activeOpacity={0.75}
+                          onPress={() => {
+                            if (canJumpRoom) {
+                              router.push({
+                                pathname: "/room/[id]",
+                                params: {
+                                  id: String(s.roomId),
+                                  channelId: String(s.channelId),
+                                  tab: "sessions",
+                                  sessionId: String(s.sessionId || ""),
+                                },
+                              });
+                            } else if (canJumpPersonal) {
+                              router.push({
+                                pathname: "/settings/personal-meeting-history",
+                                params: {
+                                  ...(s.meetingCode
+                                    ? { meetingCode: String(s.meetingCode) }
+                                    : {}),
+                                  sessionId: String(s.sessionId),
+                                },
+                              });
+                            }
+                          }}
+                          className={`flex-row items-center justify-between px-2.5 py-2 rounded-xl border ${
+                            canJump
+                              ? "bg-slate-50 border-slate-200 active:bg-sky-50 active:border-sky-200"
+                              : "bg-slate-50 border-slate-100"
+                          }`}
+                        >
+                          <View className="flex-1 mr-2">
+                            <Text
+                              className="text-[12px] font-bold text-slate-800"
+                              numberOfLines={1}
+                            >
+                              {s.title || "Phiên họp"}
+                            </Text>
+                            <Text
+                              className="text-[10.5px] text-slate-500 mt-0.5"
+                              numberOfLines={1}
+                            >
+                              {s.roomName
+                                ? `${s.roomName}${s.channelName ? ` • #${s.channelName}` : ""}`
+                                : t("ai_agent.personal_meeting", "Cuộc họp cá nhân")}
+                              {s.startedAt ? ` • ${s.startedAt}` : ""}
+                            </Text>
+                          </View>
+                          {canJump && (
+                            <Feather name="chevron-right" size={14} color="#0284C7" />
+                          )}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
               </View>
             );
           }

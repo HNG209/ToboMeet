@@ -654,8 +654,6 @@ export interface SessionRecording {
 export interface MeetingActionItem {
   task: string;
   assignee?: string;
-  dueDate?: string;
-  status?: "pending" | "in_progress" | "completed";
 }
 
 export interface MeetingSummaryData {

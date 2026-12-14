@@ -13,8 +13,15 @@ import { Model } from "mongoose";
 import { Room, RoomDocument } from "./schemas/room.schema";
 import { User, UserDocument } from "../users/schemas/user.schema";
 import { RoomsGateway } from "./rooms.gateway";
-import { mapToRoomResponse } from "./helpers/room.helper";
-import { RoomResponse } from "@tobomeet/shared/types";
+import {
+  findActiveChannel,
+  getActiveRoomMemberUserIds,
+  getChannelRecipientUserIds,
+  isChannelActive,
+  mapChannelToResponse,
+  mapToRoomResponse,
+} from "./helpers/room.helper";
+import { RoomMemberResponse, RoomResponse } from "@tobomeet/shared/types";
 import { Channel } from "./schemas/channel.schema";
 import { MeetingsService } from "../meetings/meetings.service";
 
@@ -53,15 +60,16 @@ export class RoomChannelService {
       throw new ForbiddenException("Chỉ chủ phòng mới có quyền tạo kênh mới");
     }
 
-    // Giới hạn tối đa 50 kênh trong 1 phòng (công khai + riêng tư)
-    if ((room.channels?.length || 0) >= 50) {
+    // Giới hạn tối đa 50 kênh đang hoạt động trong 1 phòng (công khai + riêng tư)
+    const activeChannels = (room.channels || []).filter(isChannelActive);
+    if (activeChannels.length >= 50) {
       throw new BadRequestException(
         "Phòng đã đạt số lượng kênh tối đa (50 kênh)",
       );
     }
 
-    // Kiểm tra tên kênh đã trùng chưa (không phân biệt hoa thường)
-    const exists = room.channels.some(
+    // Kiểm tra tên kênh đã trùng chưa trong các kênh đang hoạt động (không phân biệt hoa thường)
+    const exists = activeChannels.some(
       (c) => c.name.toLowerCase() === channelName.trim().toLowerCase(),
     );
     if (exists) {
@@ -72,6 +80,8 @@ export class RoomChannelService {
       name: channelName.trim(),
       isPrivate: !!isPrivate,
       createdAt: new Date(),
+      isDeleted: false,
+      deletedAt: null,
     };
 
     // Khi tạo kênh riêng tư, chỉ thêm những thành viên được mời ban đầu (initialMemberIds)
@@ -97,7 +107,19 @@ export class RoomChannelService {
     room.channels.push(newChannel);
     await room.save();
 
-    return mapToRoomResponse(room);
+    const savedChannel = room.channels[room.channels.length - 1];
+    const channelPayload = mapChannelToResponse(room, savedChannel);
+    const recipientUserIds = getChannelRecipientUserIds(room, savedChannel);
+
+    // Phát socket bất đồng bộ tới từng userId liên quan (kể cả khi không join room_${roomId})
+    this.roomsGateway?.notifyUsersRoomUpdatedAsync(recipientUserIds, {
+      type: "channel_created",
+      roomId: room._id.toString(),
+      channel: channelPayload,
+      createdBy: userId,
+    });
+
+    return mapToRoomResponse(room, userId);
   }
 
   /**
@@ -122,7 +144,7 @@ export class RoomChannelService {
       return true;
     }
 
-    const channel = room.channels.find((c) => c._id?.toString() === channelId);
+    const channel = findActiveChannel(room, channelId);
     if (!channel) return false;
 
     const channelMember = channel.members?.find((m) => m.userId === userId);
@@ -164,8 +186,8 @@ export class RoomChannelService {
       );
     }
 
-    const channel = room.channels.find((c) => c._id?.toString() === channelId);
-    if (!channel) throw new NotFoundException("Kênh không tồn tại");
+    const channel = findActiveChannel(room, channelId);
+    if (!channel) throw new NotFoundException("Kênh không tồn tại hoặc đã bị xóa");
 
     if (!channel.members) channel.members = [];
 
@@ -214,14 +236,19 @@ export class RoomChannelService {
     }
     // ==========================================
 
-    this.roomsGateway?.notifyRoomUpdated(roomId, {
+    const channelPayload = mapChannelToResponse(room, channel);
+    const recipientUserIds = getChannelRecipientUserIds(room, channel);
+
+    this.roomsGateway?.notifyUsersRoomUpdatedAsync(recipientUserIds, {
       type: "member_role_updated",
-      roomId,
+      roomId: room._id.toString(),
       channelId,
       targetUserId,
+      newRole,
+      channel: channelPayload,
     });
 
-    return mapToRoomResponse(room);
+    return mapToRoomResponse(room, userId);
   }
 
   /**
@@ -255,8 +282,8 @@ export class RoomChannelService {
       );
     }
 
-    const channel = room.channels.find((c) => c._id?.toString() === channelId);
-    if (!channel) throw new NotFoundException("Kênh không tồn tại");
+    const channel = findActiveChannel(room, channelId);
+    if (!channel) throw new NotFoundException("Kênh không tồn tại hoặc đã bị xóa");
 
     // Tra cứu thông tin người dùng được mời (Chỉ dùng supabaseId)
     const targetUser = await this.userModel
@@ -368,14 +395,65 @@ export class RoomChannelService {
 
     await room.save();
 
-    this.roomsGateway?.notifyRoomUpdated(roomId, {
-      type: "member_role_updated", // Frontend sẽ bắt case này để cập nhật channel
-      roomId,
+    const roomIdStr = room._id.toString();
+    const channelPayload = mapChannelToResponse(room, channel);
+    const addedMemberInfo: RoomMemberResponse = {
+      userId: resolvedTargetId,
+      role: "member",
+      status: "active",
+      joinedAt: (
+        room.members.find((m) => m.userId === resolvedTargetId)?.joinedAt ??
+        new Date()
+      ).toISOString(),
+      displayName: targetUser.displayName || "Người dùng ẩn danh",
+      avatarUrl: targetUser.avatarUrl || undefined,
+      email: targetUser.email || undefined,
+      supabaseId: resolvedTargetId,
+    };
+
+    // Nếu user vừa được tự động thêm vào phòng, thông báo user_room_added cho riêng họ
+    if (isAddingToRoom) {
+      const targetRoomPayload = mapToRoomResponse(room, resolvedTargetId);
+      this.roomsGateway?.notifyUserRoomAdded(
+        resolvedTargetId,
+        roomIdStr,
+        targetRoomPayload,
+      );
+    }
+
+    // 1. Phát bất đồng bộ channel_member_added qua user_${uid} cho toàn bộ người có quyền thấy kênh (bao gồm user vừa được thêm nếu đã ở trong phòng)
+    const channelRecipientIds = getChannelRecipientUserIds(room, channel);
+    const channelNotifyIds = isAddingToRoom
+      ? channelRecipientIds.filter((id) => id !== resolvedTargetId)
+      : channelRecipientIds;
+
+    this.roomsGateway?.notifyUsersRoomUpdatedAsync(channelNotifyIds, {
+      type: "channel_member_added",
+      roomId: roomIdStr,
       channelId,
       targetUserId: resolvedTargetId,
+      channel: channelPayload,
+      member: addedMemberInfo,
+      addedToRoom: isAddingToRoom,
     });
 
-    return mapToRoomResponse(room);
+    // 2. Nếu user mới cũng được thêm vào phòng, thông báo member_added cho các thành viên phòng khác (không thuộc kênh private này)
+    if (isAddingToRoom) {
+      const channelRecipientSet = new Set(channelRecipientIds);
+      const otherRoomMemberIds = getActiveRoomMemberUserIds(room).filter(
+        (id) => id !== resolvedTargetId && !channelRecipientSet.has(id),
+      );
+      if (otherRoomMemberIds.length > 0) {
+        this.roomsGateway?.notifyUsersRoomUpdatedAsync(otherRoomMemberIds, {
+          type: "member_added",
+          roomId: roomIdStr,
+          addedUserId: resolvedTargetId,
+          member: addedMemberInfo,
+        });
+      }
+    }
+
+    return mapToRoomResponse(room, userId);
   }
 
   /**
@@ -409,8 +487,8 @@ export class RoomChannelService {
       throw new BadRequestException("Không thể xóa Chủ phòng khỏi kênh");
     }
 
-    const channel = room.channels.find((c) => c._id?.toString() === channelId);
-    if (!channel) throw new NotFoundException("Kênh không tồn tại");
+    const channel = findActiveChannel(room, channelId);
+    if (!channel) throw new NotFoundException("Kênh không tồn tại hoặc đã bị xóa");
 
     // Định danh vai trò của người thực hiện (Requester) và người bị xóa (Target)
     const isRoomOwner = userId === room.ownerId;
@@ -446,11 +524,22 @@ export class RoomChannelService {
       }
     }
 
-    this.roomsGateway?.notifyRoomUpdated(roomId, {
+    // Thu hồi quyền nhận socket event của channel đối với người bị xóa
+    this.roomsGateway?.server?.in(`user_${targetUserId}`).socketsLeave(channelId);
+
+    const channelPayload = mapChannelToResponse(room, channel);
+    const recipientUserIds = [
+      ...getChannelRecipientUserIds(room, channel),
+      targetUserId,
+    ];
+
+    this.roomsGateway?.notifyUsersRoomUpdatedAsync(recipientUserIds, {
       type: "channel_member_removed",
-      roomId,
+      roomId: room._id.toString(),
       channelId,
       targetUserId,
+      isPrivate: !!channel.isPrivate,
+      channel: channelPayload,
     });
   }
 
@@ -484,15 +573,11 @@ export class RoomChannelService {
       throw new NotFoundException("Bạn không phải là thành viên của phòng này");
     }
 
-    // Tìm kênh
-    const channelIndex = room.channels.findIndex(
-      (c) => c._id?.toString() === channelId,
-    );
-    if (channelIndex === -1) {
-      throw new NotFoundException("Kênh không tồn tại");
+    // Tìm kênh đang hoạt động
+    const channel = findActiveChannel(room, channelId);
+    if (!channel) {
+      throw new NotFoundException("Kênh không tồn tại hoặc đã bị xóa");
     }
-
-    const channel = room.channels[channelIndex];
 
     if (!channel.isPrivate) {
       throw new BadRequestException(
@@ -516,16 +601,28 @@ export class RoomChannelService {
     room.markModified("channels");
     await room.save();
 
-    // Phát socket event realtime:
+    // Phát socket event realtime bất đồng bộ qua user_${uid}:
     // - Gọi socketsLeave(channelId) cho user vừa rời → không nhận thêm event của channel
-    // - Broadcast channel_member_left đến toàn bộ thành viên còn lại trong room
-    this.roomsGateway?.notifyUserLeftChannel(roomId, channelId, userId, {
-      type: "channel_member_left",
+    // - Broadcast channel_member_left đến toàn bộ thành viên liên quan của kênh + user vừa rời
+    const channelPayload = mapChannelToResponse(room, channel);
+    const recipientUserIds = [
+      ...getChannelRecipientUserIds(room, channel),
+      userId,
+    ];
+    this.roomsGateway?.notifyUserLeftChannel(
       roomId,
       channelId,
       userId,
-      memberCount,
-    });
+      {
+        type: "channel_member_left",
+        roomId: room._id.toString(),
+        channelId,
+        userId,
+        memberCount,
+        channel: channelPayload,
+      },
+      recipientUserIds,
+    );
 
     this.logger.log(
       `[leaveChannel] User ${userId} đã rời kênh riêng tư ${channel.name} trong phòng ${roomId}`,
@@ -549,8 +646,8 @@ export class RoomChannelService {
     });
     if (!room) throw new NotFoundException("Phòng không tồn tại");
 
-    const channel = room.channels.find((c) => c._id?.toString() === channelId);
-    if (!channel) throw new NotFoundException("Kênh không tồn tại");
+    const channel = findActiveChannel(room, channelId);
+    if (!channel) throw new NotFoundException("Kênh không tồn tại hoặc đã bị xóa");
 
     const trimmedNewName = newName.trim();
     if (!trimmedNewName) {
@@ -565,9 +662,10 @@ export class RoomChannelService {
       return mapToRoomResponse(room);
     }
 
-    // Kiểm tra trùng tên kênh khác trong cùng một phòng họp (case-insensitive)
+    // Kiểm tra trùng tên kênh khác đang hoạt động trong cùng một phòng họp (case-insensitive)
     const exists = room.channels.some(
       (c) =>
+        isChannelActive(c) &&
         c._id?.toString() !== channelId &&
         c.name.toLowerCase() === trimmedNewName.toLowerCase(),
     );
@@ -579,15 +677,94 @@ export class RoomChannelService {
     room.markModified("channels");
     await room.save();
 
-    // Phát socket event realtime cho mọi người trong phòng
-    this.roomsGateway?.notifyRoomUpdated(roomId, {
+    const recipientUserIds = getChannelRecipientUserIds(room, channel);
+    // Phát socket event realtime bất đồng bộ qua user_${uid}
+    this.roomsGateway?.notifyUsersRoomUpdatedAsync(recipientUserIds, {
       type: "channel_renamed",
-      roomId,
+      roomId: room._id.toString(),
       channelId,
       name: trimmedNewName,
     });
 
-    return mapToRoomResponse(room);
+    return mapToRoomResponse(room, userId);
+  }
+
+  /**
+   * Xóa mềm kênh (Chỉ chủ phòng mới được phép xóa)
+   * - Đánh dấu isDeleted = true, deletedAt = now
+   * - Không cho phép xóa kênh mặc định (kênh đầu tiên / General) hoặc kênh cuối cùng của phòng
+   * - Đóng cuộc họp đang diễn ra trong kênh (nếu có) bất đồng bộ
+   * - Phát socket bất đồng bộ qua user_${userId} cho toàn bộ thành viên liên quan kể cả khi chưa join room_${roomId}
+   */
+  async deleteChannel(
+    userId: string,
+    roomId: string,
+    channelId: string,
+  ): Promise<RoomResponse> {
+    const room = await this.roomModel.findOne({
+      _id: roomId,
+      isDeleted: { $ne: true },
+    });
+    if (!room) throw new NotFoundException("Phòng không tồn tại");
+
+    if (room.ownerId !== userId) {
+      throw new ForbiddenException("Chỉ chủ phòng mới có quyền xóa kênh");
+    }
+
+    const activeChannels = (room.channels || []).filter(isChannelActive);
+    const channel = activeChannels.find(
+      (c) => c._id?.toString() === channelId.toString(),
+    );
+    if (!channel) {
+      throw new NotFoundException("Kênh không tồn tại hoặc đã bị xóa");
+    }
+
+    const isDefaultChannel =
+      activeChannels.length <= 1 ||
+      room.channels[0]?._id?.toString() === channel._id?.toString() ||
+      channel.name.trim().toLowerCase() === "general";
+
+    if (isDefaultChannel) {
+      throw new BadRequestException("Không thể xóa kênh mặc định của phòng");
+    }
+
+    // Xác định danh sách người nhận TRƯỚC khi đánh dấu xóa
+    const recipientUserIds = getChannelRecipientUserIds(room, channel);
+    const deletedChannelName = channel.name;
+    const roomIdStr = room._id.toString();
+
+    // Xóa mềm kênh
+    channel.isDeleted = true;
+    channel.deletedAt = new Date();
+    room.markModified("channels");
+    await room.save();
+
+    // Đóng cuộc họp đang diễn ra trong kênh (nếu có) theo cơ chế bất đồng bộ
+    setImmediate(() => {
+      this.meetingsService
+        .endChannelMeetingIfActive(roomIdStr, channelId)
+        .catch((err) => {
+          this.logger.error(
+            `[deleteChannel] Lỗi khi kết thúc cuộc họp của kênh ${channelId}:`,
+            err,
+          );
+        });
+    });
+
+    // Phát socket bất đồng bộ qua user_${uid} tới tất cả thành viên có quyền thấy kênh (bao gồm chủ phòng)
+    this.roomsGateway?.notifyChannelDeletedAsync(channelId, recipientUserIds, {
+      type: "channel_deleted",
+      roomId: roomIdStr,
+      channelId,
+      channelName: deletedChannelName,
+      deletedBy: userId,
+    });
+
+    this.logger.log(
+      `[deleteChannel] Owner ${userId} đã xóa mềm kênh "${deletedChannelName}" (${channelId}) trong phòng ${roomIdStr}`,
+    );
+
+    return mapToRoomResponse(room, userId);
   }
 }
 

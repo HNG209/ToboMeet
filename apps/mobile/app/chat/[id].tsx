@@ -6,6 +6,7 @@ import {
   FlatList,
   ActivityIndicator,
   Alert,
+  BackHandler,
 } from "react-native";
 import Animated, {
   KeyboardState,
@@ -15,7 +16,7 @@ import Animated, {
   useAnimatedStyle,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import { Feather } from "@expo/vector-icons";
 import {
   useGetConversationByIdQuery,
@@ -110,6 +111,23 @@ export default function ConversationScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const conversationId = Array.isArray(id) ? id[0] : id;
+
+  // Root layout dùng <Slot />, nên router.back() sẽ reset Tabs về tab đầu (Phòng).
+  // Điều hướng tường minh về /dashboard/chat để luôn quay lại danh sách Trò chuyện.
+  const handleGoBack = useCallback(() => {
+    router.replace("/dashboard/chat");
+  }, [router]);
+
+  // Chỉ bắt nút Back cứng trên Android khi màn hình chat/[id] đang thực sự được focus
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+        handleGoBack();
+        return true;
+      });
+      return () => sub.remove();
+    }, [handleGoBack]),
+  );
 
   const scrollToEndAfterKeyboard = useCallback(() => {
     setTimeout(() => {
@@ -547,7 +565,7 @@ export default function ConversationScreen() {
       <View className="flex-row items-center justify-between px-3.5 py-3 border-b border-slate-100 bg-white shadow-2xs">
         <View className="flex-row items-center flex-1 mr-2">
           <TouchableOpacity
-            onPress={() => router.back()}
+            onPress={handleGoBack}
             className="p-1.5 rounded-full mr-1.5"
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >

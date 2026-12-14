@@ -65,12 +65,12 @@ export class ChannelFilesService {
       });
     }
 
-    // Check channel existence
+    // Check channel existence (chặn kênh đã bị xóa mềm)
     const channel = room.channels?.find(
-      (c) => c._id?.toString() === channelId,
+      (c) => c._id?.toString() === channelId && c.isDeleted !== true,
     );
     if (!channel) {
-      throw new NotFoundException("Kênh không tồn tại");
+      throw new NotFoundException("Kênh không tồn tại hoặc đã bị xóa");
     }
 
     // Private channel check
@@ -106,7 +106,9 @@ export class ChannelFilesService {
     const isRoomAdmin = member && ["owner", "admin"].includes(normalizeRole(member.role));
 
     // 2. Kiểm tra vai trò cấp kênh (Channel level)
-    const channel = room.channels?.find((c) => c._id?.toString() === channelId);
+    const channel = room.channels?.find(
+      (c) => c._id?.toString() === channelId && c.isDeleted !== true,
+    );
     const channelMember = channel?.members?.find((m) => m.userId === userId);
     const isChannelAdmin = channelMember && normalizeRole(channelMember.role) === "admin";
 

@@ -423,7 +423,7 @@ export class MeetingRagService {
       }
       if (summary.actionItems && summary.actionItems.length > 0) {
         parts.push(
-          `Việc cần làm:\n- ${summary.actionItems.map((a) => `${a.task}${a.assignee ? ` (@${a.assignee})` : ""}${a.dueDate ? ` [Hạn: ${a.dueDate}]` : ""}`).join("\n- ")}`,
+          `Việc cần làm:\n- ${summary.actionItems.map((a) => `${a.task}${a.assignee ? ` (@${a.assignee})` : ""}`).join("\n- ")}`,
         );
       }
       summaryContext = parts.join("\n\n");

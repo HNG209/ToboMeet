@@ -17,6 +17,12 @@ export class Channel {
 
   @Prop({ default: () => new Date() })
   createdAt: Date;
+
+  @Prop({ type: Boolean, default: false })
+  isDeleted?: boolean;
+
+  @Prop({ type: Date, default: null })
+  deletedAt?: Date | null;
 }
 
 export const ChannelSchema = SchemaFactory.createForClass(Channel);

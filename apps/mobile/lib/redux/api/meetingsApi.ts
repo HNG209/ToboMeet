@@ -6,6 +6,7 @@ import {
   MeetingJoinResponse,
   MeetingQaResponse,
   MeetingSessionResponse,
+  MeetingSessionSearchResponse,
   PageResponse,
   PresignedUploadResponse,
   RoomMemberStatus,
@@ -351,6 +352,17 @@ export const meetingsApi = baseApi.injectEndpoints({
       ],
     }),
 
+    // Tìm kiếm ngữ nghĩa các phiên họp trong meetingCode
+    searchMeetingSessions: builder.query<
+      MeetingSessionSearchResponse,
+      { meetingCode: string; q: string; limit?: number }
+    >({
+      query: ({ meetingCode, q, limit = 10 }) => ({
+        url: `/meetings/${meetingCode}/sessions/search`,
+        params: { q, limit },
+      }),
+    }),
+
     // Lấy thông tin điểm danh / người tham gia của session
     getSessionAttendance: builder.query<
       SessionAttendanceItem[],
@@ -435,6 +447,7 @@ export const {
   // Meeting Sessions APIs
   useGetMeetingSessionsQuery,
   useLazyGetMeetingSessionsQuery,
+  useLazySearchMeetingSessionsQuery,
   useGetSessionAttendanceQuery,
   useLazyGetSessionAttendanceQuery,
   useGetSessionDetailsQuery,

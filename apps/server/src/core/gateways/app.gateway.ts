@@ -151,4 +151,62 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect {
       });
     }
   }
+
+  /**
+   * Phát sự kiện bất đồng bộ qua room cá nhân `user_${userId}` cho danh sách người dùng.
+   * - Chạy non-blocking qua setImmediate để không chặn HTTP response của service.
+   * - Khi cùng một payload, dùng multi-room `server.to(rooms).emit(...)` để Socket.IO
+   *   chỉ serialize 1 lần và tự chống gửi trùng socket.
+   */
+  emitToUsersAsync(
+    userIds: string[],
+    event: string,
+    payloadOrFactory: any | ((userId: string) => any),
+  ): void {
+    const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
+    if (uniqueUserIds.length === 0) return;
+
+    setImmediate(() => {
+      try {
+        if (!this.server) return;
+        if (typeof payloadOrFactory === "function") {
+          for (const uid of uniqueUserIds) {
+            this.server.to(`user_${uid}`).emit(event, payloadOrFactory(uid));
+          }
+        } else {
+          const userRooms = uniqueUserIds.map((uid) => `user_${uid}`);
+          this.server.to(userRooms).emit(event, payloadOrFactory);
+        }
+      } catch (err) {
+        console.error(
+          `[AppGateway] Failed to emit async event "${event}":`,
+          err,
+        );
+      }
+    });
+  }
+
+  /**
+   * Phát nhiều sự kiện bất đồng bộ tới cùng một tập người dùng qua `user_${userId}`
+   * trong một lần lên lịch setImmediate duy nhất.
+   */
+  emitBatchToUsersAsync(
+    userIds: string[],
+    events: Array<{ event: string; payload: any }>,
+  ): void {
+    const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
+    if (uniqueUserIds.length === 0 || !events || events.length === 0) return;
+
+    setImmediate(() => {
+      try {
+        if (!this.server) return;
+        const userRooms = uniqueUserIds.map((uid) => `user_${uid}`);
+        for (const item of events) {
+          this.server.to(userRooms).emit(item.event, item.payload);
+        }
+      } catch (err) {
+        console.error(`[AppGateway] Failed to emit async batch events:`, err);
+      }
+    });
+  }
 }

@@ -1309,7 +1309,17 @@
     "not_a_member_anymore": "Bạn không còn là thành viên của phòng này",
     "user_already_in_room": "Người dùng này đã là thành viên của phòng",
     "user_already_in_channel": "Người dùng này đã là thành viên của kênh",
-    "channel_role": "Vai trò trong kênh"
+    "channel_role": "Vai trò trong kênh",
+    "delete_channel": "Xóa kênh",
+    "delete_channel_confirm_title": "Xóa kênh",
+    "delete_channel_confirm_subtitle": "Xác nhận xóa kênh",
+    "delete_channel_confirm_desc": "Bạn có chắc chắn muốn xóa kênh <strong>#{name}</strong>? Mọi hoạt động trong kênh sẽ bị chặn và tất cả thành viên sẽ không còn quyền truy cập kênh này.",
+    "delete_channel_cancel": "Hủy",
+    "delete_channel_action": "Xóa kênh",
+    "delete_channel_loading": "Đang xóa...",
+    "toast_delete_channel_success": "Đã xóa kênh thành công.",
+    "toast_channel_deleted_by_owner": "Kênh #{name} đã bị chủ phòng xóa.",
+    "delete_channel_error": "Không thể xóa kênh"
   },
   "admin": {
     "title": "Tổng quan hệ thống",

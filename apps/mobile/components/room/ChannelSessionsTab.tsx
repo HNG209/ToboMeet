@@ -9,18 +9,23 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
+  TextInput,
+  Keyboard,
 } from "react-native";
 import { Feather } from "@expo/vector-icons";
+import { Sparkles } from "lucide-react-native";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import {
   useEnsureChannelMeetingMutation,
   useGetSessionAttendanceQuery,
   useGetSessionDetailsQuery,
+  useLazySearchMeetingSessionsQuery,
 } from "../../lib/redux/api/meetingsApi";
 import { useFetchMeetingSession } from "../../hooks/useFetchMeetingSession";
 import {
   MeetingSessionResponse,
+  MeetingSessionSearchHit,
   PollResponse,
   SessionAttendanceItem,
   SessionRecording,
@@ -37,6 +42,8 @@ interface ChannelSessionsTabProps {
   channelName?: string;
   userId: string;
   initialMeetingCode?: string;
+  initialSessionId?: string | null;
+  onInitialSessionHandled?: () => void;
   title?: string;
   isPersonalMeeting?: boolean;
   onBack?: () => void;
@@ -48,6 +55,8 @@ export default function ChannelSessionsTab({
   channelName,
   userId,
   initialMeetingCode,
+  initialSessionId,
+  onInitialSessionHandled,
   title,
   isPersonalMeeting,
   onBack,
@@ -58,9 +67,14 @@ export default function ChannelSessionsTab({
 
   const [meetingCode, setMeetingCode] = useState<string>(initialMeetingCode || "");
   const [selectedSession, setSelectedSession] = useState<MeetingSessionResponse | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<MeetingSessionSearchHit[] | null>(null);
 
   const [ensureChannelMeeting, { isLoading: isEnsuringMeeting }] =
     useEnsureChannelMeetingMutation();
+  const [triggerSearchSessions, { isFetching: isSearching }] =
+    useLazySearchMeetingSessionsQuery();
 
   // Gọi ensureChannelMeeting để lấy mã phòng khi mount hoặc đổi kênh (nếu không có initialMeetingCode)
   useEffect(() => {
@@ -90,6 +104,9 @@ export default function ChannelSessionsTab({
 
     fetchMeetingCode();
     setSelectedSession(null);
+    setSearchInput("");
+    setSubmittedQuery("");
+    setSearchResults(null);
 
     return () => {
       isMounted = false;
@@ -110,6 +127,53 @@ export default function ChannelSessionsTab({
     limit: 50,
     skip: !meetingCode,
   });
+
+  // Mở thẳng phiên họp nếu được điều hướng từ Tobo Agent
+  useEffect(() => {
+    if (!initialSessionId || !meetingCode) return;
+    const found = sessions.find((s) => s._id === initialSessionId);
+    if (found) {
+      setSelectedSession(found);
+      onInitialSessionHandled?.();
+    } else if (!isInitialLoading) {
+      setSelectedSession({
+        _id: initialSessionId,
+        meetingCode,
+        status: "ended",
+        startedAt: new Date().toISOString(),
+      });
+      onInitialSessionHandled?.();
+    }
+  }, [initialSessionId, meetingCode, sessions, isInitialLoading, onInitialSessionHandled]);
+
+  const handleSemanticSearch = async () => {
+    const q = searchInput.trim();
+    Keyboard.dismiss();
+    if (!q) {
+      setSubmittedQuery("");
+      setSearchResults(null);
+      return;
+    }
+    if (!meetingCode) return;
+    setSubmittedQuery(q);
+    try {
+      const res = await triggerSearchSessions({ meetingCode, q, limit: 10 }).unwrap();
+      setSearchResults(res?.items || []);
+    } catch (err: any) {
+      toast.error(
+        err?.data?.message ||
+          err?.message ||
+          t("room.session_search_error", "Không thể tìm kiếm phiên họp."),
+      );
+      setSearchResults([]);
+    }
+  };
+
+  const handleClearSearch = () => {
+    setSearchInput("");
+    setSubmittedQuery("");
+    setSearchResults(null);
+  };
 
   const formatDateTime = (dateVal?: string | Date) => {
     if (!dateVal) return "--:--";
@@ -232,8 +296,207 @@ export default function ChannelSessionsTab({
         </TouchableOpacity>
       </View>
 
-      {/* FlatList danh sách Session Cards */}
-      <FlatList
+      {/* Thanh tìm kiếm ngữ nghĩa các phiên họp */}
+      <View className="px-4 py-2.5 bg-white border-b border-slate-100">
+        <View className="flex-row items-center gap-2">
+          <View className="flex-1 flex-row items-center bg-slate-50 border border-slate-200 rounded-xl px-2.5 h-9">
+            <Feather name="search" size={14} color="#94A3B8" />
+            <TextInput
+              value={searchInput}
+              onChangeText={(val) => {
+                setSearchInput(val);
+                if (!val.trim() && submittedQuery) {
+                  setSubmittedQuery("");
+                  setSearchResults(null);
+                }
+              }}
+              onSubmitEditing={handleSemanticSearch}
+              returnKeyType="search"
+              placeholder={t(
+                "room.session_search_placeholder",
+                "Tìm phiên họp theo nội dung, chủ đề...",
+              )}
+              placeholderTextColor="#94A3B8"
+              style={{
+                flex: 1,
+                fontSize: 12,
+                color: "#1E293B",
+                marginLeft: 6,
+                paddingVertical: 0,
+              }}
+            />
+            {searchInput.length > 0 && (
+              <TouchableOpacity
+                onPress={handleClearSearch}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                className="p-0.5"
+              >
+                <Feather name="x" size={14} color="#94A3B8" />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          <TouchableOpacity
+            onPress={handleSemanticSearch}
+            disabled={!searchInput.trim() || isSearching || !meetingCode}
+            activeOpacity={0.8}
+            className={`h-9 px-3 rounded-xl flex-row items-center gap-1.5 ${
+              !searchInput.trim() || isSearching || !meetingCode
+                ? "bg-slate-200"
+                : "bg-[#0052FF] active:bg-blue-700"
+            }`}
+          >
+            {isSearching ? (
+              <ActivityIndicator size="small" color="#ffffff" />
+            ) : (
+              <Sparkles
+                size={13}
+                color={
+                  !searchInput.trim() || !meetingCode ? "#94A3B8" : "#ffffff"
+                }
+              />
+            )}
+            <Text
+              className={`text-xs font-semibold ${
+                !searchInput.trim() || isSearching || !meetingCode
+                  ? "text-slate-400"
+                  : "text-white"
+              }`}
+            >
+              {t("room.session_search_btn", "Tìm")}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {submittedQuery ? (
+          <View className="mt-2 flex-row items-center justify-between">
+            <Text className="text-[11px] text-slate-500 flex-1 mr-2" numberOfLines={1}>
+              {isSearching
+                ? t("room.session_searching", "Đang tìm phiên họp...")
+                : t("room.session_search_count", {
+                    count: searchResults?.length || 0,
+                    query: submittedQuery,
+                    defaultValue: `Tìm thấy ${searchResults?.length || 0} phiên cho "${submittedQuery}"`,
+                  })}
+            </Text>
+            <TouchableOpacity onPress={handleClearSearch} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+              <Text className="text-[11px] font-semibold text-[#0052FF]">
+                {t("room.session_search_clear", "Xóa tìm kiếm")}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+      </View>
+
+      {/* Kết quả tìm kiếm ngữ nghĩa HOẶC Danh sách Session Cards */}
+      {submittedQuery ? (
+        isSearching ? (
+          <View className="flex-1 justify-center items-center p-6">
+            <ActivityIndicator size="large" color="#0052FF" />
+            <Text className="text-xs text-slate-500 mt-2.5 font-medium">
+              {t("room.session_searching", "Đang tìm phiên họp...")}
+            </Text>
+          </View>
+        ) : !searchResults || searchResults.length === 0 ? (
+          <View className="p-4">
+            <View className="bg-white border border-dashed border-slate-200 rounded-2xl p-8 items-center justify-center my-4">
+              <View className="w-12 h-12 rounded-2xl bg-slate-100 justify-center items-center mb-3">
+                <Feather name="search" size={22} color="#94A3B8" />
+              </View>
+              <Text className="text-sm font-bold text-slate-800 mb-1 text-center">
+                {t("room.session_search_empty", "Không tìm thấy phiên họp phù hợp")}
+              </Text>
+              <Text className="text-xs text-slate-500 text-center leading-relaxed max-w-xs">
+                {t("room.session_search_empty_desc", "Thử mô tả chủ đề khác hoặc ngắn gọn hơn.")}
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <FlatList
+            data={searchResults}
+            keyExtractor={(hit) => hit.session._id}
+            contentContainerStyle={{ padding: 16 }}
+            keyboardShouldPersistTaps="handled"
+            renderItem={({ item: hit }) => {
+              const session = hit.session;
+              const matchPercent = Math.round((hit.score || 0) * 100);
+              return (
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  onPress={() => setSelectedSession(session)}
+                  className="w-full bg-white rounded-2xl border border-slate-200 p-4 mb-3 shadow-xs"
+                >
+                  <View className="flex-row items-start justify-between gap-2.5">
+                    <View className="flex-row items-start gap-2.5 flex-1">
+                      <View className="w-9 h-9 rounded-xl bg-blue-50 border border-blue-100 justify-center items-center shrink-0">
+                        <Sparkles size={16} color="#0052FF" />
+                      </View>
+                      <View className="flex-1">
+                        <View className="flex-row items-center gap-1.5 flex-wrap">
+                          <Text className="font-bold text-sm text-slate-900 flex-shrink" numberOfLines={2}>
+                            {session.summary?.title || `ID: ${session._id.slice(-6).toUpperCase()}`}
+                          </Text>
+                          <View className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-100">
+                            <Text className="text-[10px] font-bold text-indigo-700">
+                              {matchPercent}%
+                            </Text>
+                          </View>
+                        </View>
+                        <View className="flex-row items-center gap-3 mt-1 flex-wrap">
+                          <View className="flex-row items-center gap-1">
+                            <Feather name="calendar" size={11} color="#94A3B8" />
+                            <Text className="text-[11px] text-slate-500">
+                              {formatDateTime(session.startedAt || session.createdAt)}
+                            </Text>
+                          </View>
+                          <View className="flex-row items-center gap-1">
+                            <Feather name="clock" size={11} color="#94A3B8" />
+                            <Text className="text-[11px] text-slate-500">
+                              {formatDuration(session.durationSeconds)}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                    </View>
+                    <Feather name="chevron-right" size={18} color="#94A3B8" />
+                  </View>
+
+                  {hit.matches && hit.matches.length > 0 && (
+                    <View className="mt-2.5 pt-2.5 border-t border-slate-100 gap-1.5">
+                      {hit.matches.map((m, mIdx) => (
+                        <View
+                          key={mIdx}
+                          className="bg-slate-50 rounded-xl px-3 py-2 border border-slate-100"
+                        >
+                          {(m.startTime || (m.speakers && m.speakers.length > 0)) && (
+                            <View className="flex-row items-center gap-2 mb-1 flex-wrap">
+                              {m.startTime ? (
+                                <Text className="text-[10px] font-mono font-semibold text-indigo-600">
+                                  {m.startTime}
+                                  {m.endTime ? ` - ${m.endTime}` : ""}
+                                </Text>
+                              ) : null}
+                              {m.speakers && m.speakers.length > 0 ? (
+                                <Text className="text-[10px] text-slate-500 flex-1" numberOfLines={1}>
+                                  {m.speakers.join(", ")}
+                                </Text>
+                              ) : null}
+                            </View>
+                          )}
+                          <Text className="text-xs text-slate-600 leading-relaxed" numberOfLines={2}>
+                            {m.text}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            }}
+          />
+        )
+      ) : (
+        <FlatList
         data={sessions}
         keyExtractor={(item) => item._id}
         contentContainerStyle={{ padding: 16 }}
@@ -392,6 +655,7 @@ export default function ChannelSessionsTab({
           ) : null
         }
       />
+      )}
     </View>
   );
 }

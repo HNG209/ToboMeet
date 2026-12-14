@@ -24,7 +24,9 @@ import {
   useGetRoomMembersQuery,
   useRemoveMemberMutation,
   useLeaveChannelMutation,
+  useDeleteChannelMutation,
 } from "../../lib/redux/api/roomsApi";
+import { toast } from "../../lib/toast";
 import { useGetMeQuery } from "../../lib/redux/api/usersApi";
 import { useGlobalUserSearch } from "../../hooks/useGlobalUserSearch";
 import { Feather } from "@expo/vector-icons";
@@ -58,7 +60,12 @@ import ChannelSessionsTab from "../../components/room/ChannelSessionsTab";
 import AssignmentModule from "../../components/assignments/AssignmentModule";
 
 export default function RoomDetailScreen() {
-  const { id, channelId } = useLocalSearchParams<{ id: string; channelId?: string }>();
+  const { id, channelId, tab, sessionId } = useLocalSearchParams<{
+    id: string;
+    channelId?: string;
+    tab?: string;
+    sessionId?: string;
+  }>();
   const { t } = useTranslation();
   const router = useRouter();
   const dispatch = useDispatch<AppDispatch>();
@@ -88,14 +95,16 @@ export default function RoomDetailScreen() {
   const [disbandRoom] = useDisbandRoomMutation();
   const [removeMemberMutation] = useRemoveMemberMutation();
   const [leaveChannelMutation, { isLoading: isLeavingChannel }] = useLeaveChannelMutation();
+  const [deleteChannelMutation, { isLoading: isDeletingChannel }] = useDeleteChannelMutation();
   const [channelToManage, setChannelToManage] =
     useState<ChannelResponse | null>(null);
   const [
     showAddPrivateChannelMemberModal,
     setShowAddPrivateChannelMemberModal,
   ] = useState(false);
-  // State cho Modal xác nhận rời kênh riêng tư
+  // State cho Modal xác nhận rời / xóa kênh
   const [channelToLeave, setChannelToLeave] = useState<ChannelResponse | null>(null);
+  const [channelToDelete, setChannelToDelete] = useState<ChannelResponse | null>(null);
   const [channelToRename, setChannelToRename] = useState<ChannelResponse | null>(null);
   const [showRenameChannelModal, setShowRenameChannelModal] = useState(false);
 
@@ -143,7 +152,24 @@ export default function RoomDetailScreen() {
   // News Feed & Assignments state
   const [showCreatePostModal, setShowCreatePostModal] = useState(false);
   const [editingPost, setEditingPost] = useState<PostDto | null>(null);
-  const [activeTab, setActiveTab] = useState<"feed" | "files" | "assignments" | "sessions">("feed");
+  const [activeTab, setActiveTab] = useState<"feed" | "files" | "assignments" | "sessions">(
+    tab === "sessions" || tab === "files" || tab === "assignments" || tab === "feed"
+      ? tab
+      : "feed",
+  );
+  const [targetSessionId, setTargetSessionId] = useState<string | null>(
+    sessionId || null,
+  );
+
+  // Đồng bộ tab & sessionId khi điều hướng sâu từ Tobo Agent hoặc thông báo
+  useEffect(() => {
+    if (tab === "sessions" || tab === "files" || tab === "assignments" || tab === "feed") {
+      setActiveTab(tab);
+    }
+    if (sessionId) {
+      setTargetSessionId(sessionId);
+    }
+  }, [tab, sessionId]);
 
   const {
     data: posts = [],
@@ -196,6 +222,35 @@ export default function RoomDetailScreen() {
     }
   };
 
+  const handleDeleteChannel = (channel: ChannelResponse) => {
+    setChannelToDelete(channel);
+  };
+
+  const confirmDeleteChannel = async () => {
+    if (!id || !channelToDelete?._id) return;
+    try {
+      const deletedId = channelToDelete._id;
+      await deleteChannelMutation({
+        roomId: id,
+        channelId: deletedId,
+      }).unwrap();
+      toast.success("Đã xóa kênh thành công.");
+      if (activeChannelId === deletedId && room?.channels) {
+        const fallbackChannel = room.channels.find((c) => c._id !== deletedId);
+        setActiveChannelId(fallbackChannel?._id || null);
+      }
+      setChannelToDelete(null);
+    } catch (err: unknown) {
+      const errorObj = err as { data?: { message?: string }; message?: string };
+      Alert.alert(
+        "Lỗi",
+        errorObj?.data?.message ||
+          errorObj?.message ||
+          "Không thể xóa kênh. Vui lòng thử lại.",
+      );
+    }
+  };
+
   // Lấy trạng thái hiển thị UI (Nháy xanh nút họp, hiện thông báo đang trong phòng...)
   const { isJoinedOnThisDevice, activeMeeting } = useMeetingDeviceStatus(
     id,
@@ -215,6 +270,19 @@ export default function RoomDetailScreen() {
         // Ưu tiên chuyển về General (index 0), sau đó mới lấy kênh đầu tiên còn truy cập
         const fallbackChannel = room.channels.find((c) => c._id !== leftChannelId);
         setActiveChannelId(fallbackChannel?._id || null);
+      }
+    },
+    onChannelDeleted: (deletedChannelId, deletedChannelName, deletedBy) => {
+      if (activeChannelId === deletedChannelId && room?.channels) {
+        const fallbackChannel = room.channels.find(
+          (c) => c._id !== deletedChannelId,
+        );
+        setActiveChannelId(fallbackChannel?._id || null);
+      }
+      if (deletedBy && deletedBy !== profile?.supabaseId) {
+        toast.info(
+          `Kênh #${deletedChannelName || ""} đã bị chủ phòng xóa.`,
+        );
       }
     },
   });
@@ -311,7 +379,7 @@ export default function RoomDetailScreen() {
       "https://dolphin-paternity-estrogen.ngrok-free.dev";
     const shareLink = `${WEB_URL}/room/join?code=${room.code}`;
     Clipboard.setString(shareLink);
-    Alert.alert(t("room.link_copied"), t("room.link_copied_desc"));
+    toast.success(t("room.link_copied", "Đã sao chép liên kết"));
   };
 
   const isUserAlreadyInRoom = (user: { supabaseId?: string; _id?: string }) => {
@@ -640,6 +708,8 @@ export default function RoomDetailScreen() {
               channelId={activeChannelId}
               channelName={activeChannel?.name}
               userId={profile?.supabaseId || ""}
+              initialSessionId={targetSessionId}
+              onInitialSessionHandled={() => setTargetSessionId(null)}
             />
           ) : (
             <View className="flex-1 justify-center items-center">
@@ -750,6 +820,7 @@ export default function RoomDetailScreen() {
           setShowAddPrivateChannelMemberModal(true);
         }}
         onLeaveChannel={handleLeaveChannel}
+        onDeleteChannel={handleDeleteChannel}
         onRenameChannel={(channel) => {
           setChannelToRename(channel);
           setShowRenameChannelModal(true);
@@ -1282,6 +1353,67 @@ export default function RoomDetailScreen() {
                 )}
                 <Text className="text-sm font-semibold text-white">
                   {isLeavingChannel ? "Đang rời..." : "Rời khỏi kênh"}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal Xác nhận Xóa Kênh (Chỉ Owner) */}
+      <Modal
+        visible={!!channelToDelete}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !isDeletingChannel && setChannelToDelete(null)}
+      >
+        <View
+          style={{ flex: 1, backgroundColor: "rgba(15,23,42,0.6)" }}
+          className="justify-center items-center px-4"
+        >
+          <View className="bg-white rounded-2xl w-full max-w-sm p-6 shadow-2xl">
+            <View className="flex-row items-center gap-3.5 mb-4">
+              <View className="w-10 h-10 rounded-xl bg-red-50 items-center justify-center shrink-0">
+                <Feather name="trash-2" size={20} color="#DC2626" />
+              </View>
+              <View className="flex-1">
+                <Text className="font-bold text-slate-900 text-base">
+                  Xóa kênh #{channelToDelete?.name}?
+                </Text>
+                <Text className="text-xs text-slate-400 mt-0.5">
+                  Xác nhận xóa kênh
+                </Text>
+              </View>
+            </View>
+
+            <Text className="text-sm text-slate-600 leading-6 mb-5">
+              Bạn có chắc chắn muốn xóa kênh{" "}
+              <Text className="font-bold text-slate-800">
+                #{channelToDelete?.name}
+              </Text>
+              ? Mọi hoạt động trong kênh sẽ bị chặn và thành viên không thể truy
+              cập nữa.
+            </Text>
+
+            <View className="flex-row justify-end gap-3">
+              <TouchableOpacity
+                disabled={isDeletingChannel}
+                onPress={() => setChannelToDelete(null)}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 active:bg-slate-200"
+              >
+                <Text className="text-sm font-semibold text-slate-600">Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={isDeletingChannel}
+                onPress={confirmDeleteChannel}
+                className="px-4 py-2.5 rounded-xl bg-red-600 active:bg-red-700 flex-row items-center gap-2"
+                style={{ opacity: isDeletingChannel ? 0.6 : 1 }}
+              >
+                {isDeletingChannel && (
+                  <ActivityIndicator size="small" color="#fff" />
+                )}
+                <Text className="text-sm font-semibold text-white">
+                  {isDeletingChannel ? "Đang xóa..." : "Xóa kênh"}
                 </Text>
               </TouchableOpacity>
             </View>

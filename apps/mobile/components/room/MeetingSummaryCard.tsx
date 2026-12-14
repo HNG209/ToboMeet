@@ -57,11 +57,8 @@ export default function MeetingSummaryCard({
         `## ${t("room.session_summary_action_items")}\n` +
           summary.actionItems
             .map((item) => {
-              const meta: string[] = [];
-              if (item.assignee) meta.push(`@${item.assignee}`);
-              if (item.dueDate) meta.push(`[${item.dueDate}]`);
-              const metaStr = meta.length > 0 ? ` (${meta.join(", ")})` : "";
-              return `- [ ] ${item.task}${metaStr}`;
+              const metaStr = item.assignee ? ` (@${item.assignee})` : "";
+              return `- ${item.task}${metaStr}`;
             })
             .join("\n")
       );
@@ -90,14 +87,6 @@ export default function MeetingSummaryCard({
               <Text className="text-xs font-bold text-slate-900">
                 {t("room.session_summary_title")}
               </Text>
-              {status === "completed" && (
-                <View className="flex-row items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/60">
-                  <Feather name="check" size={10} color="#059669" />
-                  <Text className="text-[10px] font-medium text-emerald-700">
-                    {t("room.session_summary_completed_badge")}
-                  </Text>
-                </View>
-              )}
               {status === "processing" && (
                 <View className="flex-row items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-50 border border-amber-200/60">
                   <ActivityIndicator size={10} color="#D97706" />
@@ -251,17 +240,13 @@ export default function MeetingSummaryCard({
                       className="p-3 flex-col gap-1.5"
                     >
                       <View className="flex-row items-start gap-2">
-                        <View className="w-3.5 h-3.5 mt-0.5 rounded border border-slate-300 items-center justify-center">
-                          {item.status === "completed" && (
-                            <Feather name="check" size={10} color="#059669" />
-                          )}
-                        </View>
+                        <View className="w-1.5 h-1.5 mt-1.5 rounded-full bg-emerald-500 shrink-0" />
                         <Text className="text-xs font-medium text-slate-800 flex-1 leading-snug">
                           {item.task}
                         </Text>
                       </View>
 
-                      <View className="flex-row items-center gap-2 pl-5 flex-wrap">
+                      <View className="flex-row items-center gap-2 pl-3.5 flex-wrap">
                         {item.assignee ? (
                           <View className="flex-row items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200">
                             <Feather name="user" size={9} color="#64748B" />
@@ -274,15 +259,6 @@ export default function MeetingSummaryCard({
                             {t("room.session_summary_unassigned")}
                           </Text>
                         )}
-
-                        {item.dueDate ? (
-                          <View className="flex-row items-center gap-1 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200">
-                            <Feather name="calendar" size={9} color="#64748B" />
-                            <Text className="text-[10px] font-medium text-slate-600 font-mono">
-                              {item.dueDate}
-                            </Text>
-                          </View>
-                        ) : null}
                       </View>
                     </View>
                   ))}

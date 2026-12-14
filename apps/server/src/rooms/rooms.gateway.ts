@@ -43,7 +43,7 @@ export class RoomsGateway {
   }
 
   /**
-   * Phát tín hiệu cập nhật phòng họp realtime
+   * Phát tín hiệu cập nhật phòng họp realtime tới các socket đang join room_${roomId}
    */
   notifyRoomUpdated(
     roomId: string,
@@ -53,24 +53,112 @@ export class RoomsGateway {
   }
 
   /**
+   * Phát sự kiện bất đồng bộ qua room cá nhân `user_${userId}` cho danh sách thành viên.
+   * Đảm bảo client nhận được cập nhật kể cả khi không ở trong phòng (không join `room_${roomId}`).
+   * Thực thi non-blocking qua setImmediate và dùng multi-room `server.to(rooms).emit(...)`
+   * để Socket.IO chỉ serialize payload 1 lần duy nhất.
+   */
+  notifyUsersAsync(
+    userIds: string[],
+    event: string,
+    payloadOrFactory: any | ((userId: string) => any),
+  ): void {
+    const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
+    if (uniqueUserIds.length === 0) return;
+
+    setImmediate(() => {
+      try {
+        if (!this.server) return;
+        if (typeof payloadOrFactory === "function") {
+          for (const uid of uniqueUserIds) {
+            const payload = payloadOrFactory(uid);
+            this.server.to(`user_${uid}`).emit(event, payload);
+          }
+        } else {
+          const userRooms = uniqueUserIds.map((uid) => `user_${uid}`);
+          this.server.to(userRooms).emit(event, payloadOrFactory);
+        }
+      } catch (err) {
+        console.error(
+          `[RoomsGateway] Failed to emit async event "${event}":`,
+          err,
+        );
+      }
+    });
+  }
+
+  /**
+   * Phát tín hiệu cập nhật phòng/kênh bất đồng bộ tới từng user qua `user_${userId}`
+   * Dùng sự kiện "user_room_updated" để client xử lý toàn cục (GlobalSocketListeners)
+   * và chỉ cập nhật cache khi đã tồn tại cache trước đó.
+   */
+  notifyUsersRoomUpdatedAsync(
+    userIds: string[],
+    data: { type: string; roomId: string; [key: string]: any },
+  ): void {
+    this.notifyUsersAsync(userIds, "user_room_updated", data);
+  }
+
+  /**
+   * Xử lý realtime khi chủ phòng xóa mềm một kênh:
+   * 1. Rời toàn bộ socket đang subscribe kênh `channelId`
+   * 2. Phát bất đồng bộ qua `user_${userId}` tới tất cả thành viên liên quan
+   */
+  notifyChannelDeletedAsync(
+    channelId: string,
+    userIds: string[],
+    data: {
+      type: "channel_deleted";
+      roomId: string;
+      channelId: string;
+      channelName: string;
+      deletedBy: string;
+    },
+  ): void {
+    const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
+    setImmediate(() => {
+      try {
+        if (!this.server) return;
+        this.server.in(channelId).socketsLeave(channelId);
+        if (uniqueUserIds.length > 0) {
+          const userRooms = uniqueUserIds.map((uid) => `user_${uid}`);
+          this.server.to(userRooms).emit("user_room_updated", data);
+        }
+      } catch (err) {
+        console.error(
+          `[RoomsGateway] Failed to broadcast channel_deleted for ${channelId}:`,
+          err,
+        );
+      }
+    });
+  }
+
+  /**
    * Xử lý khi user chủ động rời khỏi một kênh riêng tư:
    * 1. Buộc tất cả socket của user đó rời Socket.IO room của channel (socket.leave)
    *    → user sẽ không nhận thêm bất kỳ event nào của channel sau khi rời.
-   * 2. Broadcast room_updated(channel_member_left) đến toàn bộ thành viên trong room
-   *    → thành viên còn lại thấy danh sách cập nhật ngay.
+   * 2. Phát bất đồng bộ `user_room_updated(channel_member_left)` qua `user_${uid}` tới các thành viên liên quan
+   *    → kể cả khi không ở trong phòng, cache vẫn cập nhật nếu đã từng fetch.
    */
   notifyUserLeftChannel(
     roomId: string,
     channelId: string,
     userId: string,
     data: { type: string; [key: string]: any },
+    recipientUserIds?: string[],
   ) {
     // Buộc tất cả socket của user vừa rời khỏi Socket.IO room của kênh đó
     this.server.in(`user_${userId}`).socketsLeave(channelId);
 
-    // Broadcast cho toàn bộ thành viên trong phòng (bao gồm cả user vừa rời nếu còn kết nối)
-    // để sidebar/member list cập nhật realtime
-    this.server.to(`room_${roomId}`).emit("room_updated", data);
+    if (recipientUserIds && recipientUserIds.length > 0) {
+      this.notifyUsersRoomUpdatedAsync(recipientUserIds, {
+        ...data,
+        roomId,
+      });
+    } else {
+      // Fallback cũ nếu chưa truyền recipientUserIds
+      this.server.to(`room_${roomId}`).emit("room_updated", data);
+    }
   }
 
   /**

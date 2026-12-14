@@ -17,8 +17,6 @@ interface SummaryGeneratedOutput {
   actionItems: Array<{
     task: string;
     assignee?: string;
-    dueDate?: string;
-    status: "pending" | "in_progress" | "completed";
   }>;
   suggestedQuestions?: string[];
 }
@@ -43,13 +41,6 @@ const summaryZodSchema = z.object({
           .string()
           .optional()
           .describe("Tên người được giao hoặc phụ trách nếu có"),
-        dueDate: z
-          .string()
-          .optional()
-          .describe("Hạn hoàn thành nếu có nhắc đến trong trao đổi"),
-        status: z
-          .enum(["pending", "in_progress", "completed"])
-          .default("pending"),
       }),
     )
     .describe("Danh sách các việc cần làm (action items) trích xuất được"),
@@ -227,8 +218,6 @@ YÊU CẦU:
 5. Việc cần làm (action items): Trích xuất các đầu việc cụ thể được giao hoặc cam kết trong cuộc họp:
    - task: Nội dung công việc cụ thể.
    - assignee: Tên người chịu trách nhiệm (nếu có nhắc trong cuộc họp).
-   - dueDate: Hạn chót hoàn thành (nếu có nhắc đến, ví dụ: "Hôm nay", "Thứ 6 tuần này", "Trước 17h").
-   - status: "pending".
 Nếu không có việc cần làm cụ thể nào được giao, trả về mảng actionItems rỗng.
 6. Câu hỏi gợi ý (suggestedQuestions): Tạo 3-4 câu hỏi ngắn gọn, tự nhiên xuất phát từ chính các nội dung, tình tiết hoặc công việc cụ thể được bàn trong cuộc họp (ví dụ: "Lý do hoãn deadline là gì?", "Ai nhận việc tích hợp R2?", "Kế hoạch tuần tới thống nhất ra sao?"). Tránh dùng câu hỏi khuôn mẫu chung chung.`;
 
@@ -243,12 +232,19 @@ Nếu không có việc cần làm cụ thể nào được giao, trả về m�
 
       const summaryData = (result.output || {}) as SummaryGeneratedOutput;
 
-      // 7. Lưu kết quả vào MongoDB MeetingSession
+      // 7. Lưu kết quả vào MongoDB MeetingSession (chỉ lưu task và assignee cho actionItems)
+      const sanitizedActionItems = (summaryData.actionItems || []).map(
+        (item) => ({
+          task: item.task,
+          ...(item.assignee ? { assignee: item.assignee } : {}),
+        }),
+      );
+
       session.summary = {
         title: summaryData.title,
         overview: summaryData.overview,
         keyPoints: summaryData.keyPoints,
-        actionItems: summaryData.actionItems as any,
+        actionItems: sanitizedActionItems,
         suggestedQuestions: summaryData.suggestedQuestions || [],
         generatedAt: new Date(),
       };

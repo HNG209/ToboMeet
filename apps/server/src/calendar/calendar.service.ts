@@ -65,7 +65,7 @@ export class CalendarService {
         throw new AppException(ErrorCode.CALENDAR_ROOM_NOT_FOUND);
       }
       const channelExists = room.channels.some(
-        (ch) => ch._id?.toString() === data.channelId,
+        (ch) => ch._id?.toString() === data.channelId && ch.isDeleted !== true,
       );
       if (!channelExists) {
         throw new AppException(ErrorCode.CALENDAR_CHANNEL_NOT_FOUND);
@@ -294,13 +294,13 @@ export class CalendarService {
         .emit("channel_calendar_event_created", eventWithHost);
     }
 
-    // Luôn đồng bộ sự kiện vừa tạo (cả lịch cá nhân lẫn lịch kênh) sang tất cả thiết bị của người tạo / người đã chấp nhận
+    // Luôn đồng bộ sự kiện vừa tạo (cả lịch cá nhân lẫn lịch kênh) bất đồng bộ qua AppGateway
     if (acceptedUserIds.length > 0) {
-      for (const memberId of acceptedUserIds) {
-        this.appGateway.server
-          .to(`user_${memberId}`)
-          .emit("calendar_event_created", eventWithHost);
-      }
+      this.appGateway.emitToUsersAsync(
+        acceptedUserIds,
+        "calendar_event_created",
+        eventWithHost,
+      );
     }
 
     // Tính toán thời điểm đầu tiên để gọi scheduler service
@@ -683,6 +683,26 @@ export class CalendarService {
       throw new AppException(ErrorCode.CALENDAR_EVENT_FORBIDDEN);
     }
 
+    // Chặn cập nhật sự kiện nếu kênh của channel_meeting đã bị xóa mềm
+    const targetRoomType = data.roomType || event.roomType;
+    const targetRoomId = data.roomId || event.roomId;
+    const targetChannelId = data.channelId || event.channelId;
+    if (targetRoomType === "channel_meeting" && targetRoomId && targetChannelId) {
+      const room = await this.roomModel.findOne({
+        _id: targetRoomId,
+        isDeleted: { $ne: true },
+      });
+      if (!room) {
+        throw new AppException(ErrorCode.CALENDAR_ROOM_NOT_FOUND);
+      }
+      const channelExists = room.channels.some(
+        (ch) => ch._id?.toString() === targetChannelId && ch.isDeleted !== true,
+      );
+      if (!channelExists) {
+        throw new AppException(ErrorCode.CALENDAR_CHANNEL_NOT_FOUND);
+      }
+    }
+
     if (updateType === "single" && event.recurrenceRule && occurrenceDate) {
       // Chỉ chỉnh sửa 1 buổi đơn lẻ trong chuỗi lặp
       event.recurrenceExceptions.push(occurrenceDate);
@@ -740,11 +760,11 @@ export class CalendarService {
         event: newEventWithHost,
       };
 
-      for (const uid of targetUserIds) {
-        this.appGateway.server
-          .to(`user_${uid}`)
-          .emit("calendar_event_updated", updatePayload);
-      }
+      this.appGateway.emitToUsersAsync(
+        targetUserIds,
+        "calendar_event_updated",
+        updatePayload,
+      );
       return newEventWithHost;
     } else {
       // Chỉnh sửa toàn bộ chuỗi
@@ -877,11 +897,11 @@ export class CalendarService {
         event: updatedEventWithHost,
       };
 
-      for (const uid of targetUserIds) {
-        this.appGateway.server
-          .to(`user_${uid}`)
-          .emit("calendar_event_updated", updatePayload);
-      }
+      this.appGateway.emitToUsersAsync(
+        targetUserIds,
+        "calendar_event_updated",
+        updatePayload,
+      );
       return updatedEventWithHost;
     }
   }
@@ -930,11 +950,11 @@ export class CalendarService {
         recurrenceExceptions: event.recurrenceExceptions,
       };
 
-      for (const uid of targetUserIds) {
-        this.appGateway.server
-          .to(`user_${uid}`)
-          .emit("calendar_event_deleted", deletePayload);
-      }
+      this.appGateway.emitToUsersAsync(
+        targetUserIds,
+        "calendar_event_deleted",
+        deletePayload,
+      );
 
       return { success: true, recurrenceExceptions: event.recurrenceExceptions };
     } else {
@@ -985,11 +1005,11 @@ export class CalendarService {
         deleteType,
       };
 
-      for (const uid of targetUserIds) {
-        this.appGateway.server
-          .to(`user_${uid}`)
-          .emit("calendar_event_deleted", deletePayload);
-      }
+      this.appGateway.emitToUsersAsync(
+        targetUserIds,
+        "calendar_event_deleted",
+        deletePayload,
+      );
 
       return { success: true };
     }
@@ -1046,11 +1066,11 @@ export class CalendarService {
       event: eventWithHost,
     };
 
-    for (const uid of targetUserIds) {
-      this.appGateway.server
-        .to(`user_${uid}`)
-        .emit("calendar_event_updated", restorePayload);
-    }
+    this.appGateway.emitToUsersAsync(
+      targetUserIds,
+      "calendar_event_updated",
+      restorePayload,
+    );
 
     return {
       success: true,
@@ -1088,10 +1108,10 @@ export class CalendarService {
       }
 
       const channel = room.channels.find(
-        (ch) => ch._id?.toString() === event.channelId,
+        (ch) => ch._id?.toString() === event.channelId && ch.isDeleted !== true,
       );
       if (!channel) {
-        throw new BadRequestException("Kênh không tồn tại");
+        throw new BadRequestException("Kênh không tồn tại hoặc đã bị xóa");
       }
 
       const isRoomOwner = room.ownerId === userId;
@@ -1205,11 +1225,11 @@ export class CalendarService {
       ]),
     ).filter(Boolean);
 
-    for (const uid of rsvpTargetUsers) {
-      this.appGateway.server
-        .to(`user_${uid}`)
-        .emit("rsvp_updated", { eventId, userId, status });
-    }
+    this.appGateway.emitToUsersAsync(rsvpTargetUsers, "rsvp_updated", {
+      eventId,
+      userId,
+      status,
+    });
 
     // Nếu sự kiện gắn với room, emit cho room để News Feed cập nhật ngay
     if (updatedEvent.roomId) {
@@ -1462,22 +1482,24 @@ export class CalendarService {
       ]),
     ).filter(Boolean);
 
-    for (const uid of targetUserIds) {
-      this.appGateway.server
-        .to(`user_${uid}`)
-        .emit("calendar_event_updated", {
+    this.appGateway.emitBatchToUsersAsync(targetUserIds, [
+      {
+        event: "calendar_event_updated",
+        payload: {
           eventId,
           updateType: "all",
           event: updatedEventWithHost,
-        });
-      this.appGateway.server
-        .to(`user_${uid}`)
-        .emit("rsvp_updated", {
+        },
+      },
+      {
+        event: "rsvp_updated",
+        payload: {
           eventId,
           userId,
           status: "PENDING",
-        });
-    }
+        },
+      },
+    ]);
 
     return {
       success: true,
@@ -1555,11 +1577,6 @@ export class CalendarService {
       eventId: event._id.toString(),
     });
 
-    // Thông báo cho host là người này đã hủy tham gia
-    this.appGateway.server
-      .to(`user_${event.hostId}`)
-      .emit("rsvp_updated", { eventId, userId, status: "DECLINED" });
-
     if (event.roomId) {
       this.appGateway.server
         .to(`room_${event.roomId}`)
@@ -1573,32 +1590,21 @@ export class CalendarService {
       ]),
     ).filter(Boolean);
 
-    // Phát socket cập nhật sự kiện và RSVP cho host và các thành viên còn lại
-    for (const uid of targetUserIds) {
-      this.appGateway.server
-        .to(`user_${uid}`)
-        .emit("calendar_event_updated", {
-          eventId,
-          updateType: "all",
-          event: updatedEvent,
-        });
-      if (uid !== event.hostId) {
-        this.appGateway.server
-          .to(`user_${uid}`)
-          .emit("rsvp_updated", { eventId, userId, status: "DECLINED" });
-      }
-    }
-
-    // Xóa sự kiện khỏi lịch và đồng bộ RSVP trên các thiết bị khác của người vừa rời đi
-    this.appGateway.server
-      .to(`user_${userId}`)
-      .emit("calendar_event_deleted", {
-        eventId,
-        deleteType: "all",
-      });
-    this.appGateway.server
-      .to(`user_${userId}`)
-      .emit("rsvp_updated", { eventId, userId, status: "DECLINED" });
+    // Phát socket bất đồng bộ qua AppGateway cho host, các thành viên còn lại và các thiết bị khác của người rời đi
+    this.appGateway.emitToUsersAsync(targetUserIds, "calendar_event_updated", {
+      eventId,
+      updateType: "all",
+      event: updatedEvent,
+    });
+    this.appGateway.emitToUsersAsync(
+      [...targetUserIds, userId],
+      "rsvp_updated",
+      { eventId, userId, status: "DECLINED" },
+    );
+    this.appGateway.emitToUsersAsync([userId], "calendar_event_deleted", {
+      eventId,
+      deleteType: "all",
+    });
 
     return { success: true, message: "Left calendar event successfully" };
   }

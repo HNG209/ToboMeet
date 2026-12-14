@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, Image, Platform } from "react-native";
 import { useRouter } from "expo-router";
 import { useGetMeQuery } from "../../lib/redux/api/usersApi";
 import { useDashboardDrawer } from "./DashboardDrawerContext";
-import { Bot } from "../common/BotIcon";
+import { Bot } from "lucide-react-native";
 
 interface DashboardHeaderProps {
   title: string;

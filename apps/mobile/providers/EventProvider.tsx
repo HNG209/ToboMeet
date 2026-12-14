@@ -1,8 +1,9 @@
 import React, { useEffect, createContext, useContext, useRef } from "react";
 import { socket } from "../lib/socket";
 import { AppState, AppStateStatus } from "react-native";
-import { useDispatch } from "react-redux";
+import { useDispatch, useStore } from "react-redux";
 import { roomsApi } from "../lib/redux/api/roomsApi";
+import { AppDispatch, RootState } from "../lib/redux/store";
 import { toast } from "../lib/toast";
 
 const EventContext = createContext<unknown>(null);
@@ -14,7 +15,8 @@ export function EventProvider({
   userId?: string;
   children: React.ReactNode;
 }) {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
+  const store = useStore<RootState>();
   const appState = useRef(AppState.currentState);
 
   // Quản lý trạng thái Socket theo vòng đời của App (AppState)
@@ -76,7 +78,37 @@ export function EventProvider({
     // Lắng nghe sự kiện khi chính mình được thêm vào phòng họp mới
     const handleUserRoomAdded = (data: any) => {
       if (!data) return;
-      dispatch(roomsApi.util.invalidateTags(["Room"]));
+      const state = store.getState();
+      const myRoomsEntry = roomsApi.endpoints.getMyRooms.select(undefined)(state);
+      // Chỉ cập nhật cache khi đã từng fetch danh sách phòng
+      if (myRoomsEntry?.status === "fulfilled" && Array.isArray(myRoomsEntry.data)) {
+        if (data.room?._id) {
+          dispatch(
+            roomsApi.util.updateQueryData("getMyRooms", undefined, (draft) => {
+              const idx = draft.findIndex((r: any) => r._id === data.room._id);
+              if (idx !== -1) {
+                draft[idx] = data.room;
+              } else {
+                draft.unshift(data.room);
+              }
+            }),
+          );
+        } else {
+          dispatch(roomsApi.util.invalidateTags(["Room"]));
+        }
+      }
+      if (data.room?._id) {
+        const roomEntry = roomsApi.endpoints.getRoomById.select(data.room._id)(state);
+        if (roomEntry?.status === "fulfilled" && roomEntry.data) {
+          dispatch(
+            roomsApi.util.updateQueryData(
+              "getRoomById",
+              data.room._id,
+              () => data.room,
+            ),
+          );
+        }
+      }
       toast.info(`Bạn vừa được thêm vào phòng "${data.room?.name || "mới"}"`);
     };
 

@@ -71,7 +71,9 @@ export class AssignmentsService {
     if (!channelIds || channelIds.length === 0) return false;
 
     return channelIds.some((cId: string) => {
-      const channel = room.channels?.find((c: Channel) => c._id?.toString() === cId);
+      const channel = room.channels?.find(
+        (c: Channel) => c._id?.toString() === cId && c.isDeleted !== true,
+      );
       if (!channel) return false;
 
       if (channel.isPrivate) {
@@ -83,18 +85,43 @@ export class AssignmentsService {
   }
 
   /**
+   * Kiểm tra tất cả channelIds mục tiêu đều tồn tại và chưa bị xóa mềm
+   */
+  private async assertActiveChannels(roomId: string, channelIds: string[]): Promise<void> {
+    if (!channelIds || channelIds.length === 0) return;
+    const room = await this.roomModel
+      .findOne({ _id: roomId, isDeleted: { $ne: true } })
+      .select("channels")
+      .lean();
+    if (!room) {
+      throw new NotFoundException("Phòng không tồn tại");
+    }
+    const activeIds = new Set(
+      (room.channels || [])
+        .filter((c: any) => c.isDeleted !== true)
+        .map((c: any) => c._id?.toString()),
+    );
+    const hasInvalidChannel = channelIds.some((cId) => !activeIds.has(cId));
+    if (hasInvalidChannel) {
+      throw new BadRequestException("Kênh không tồn tại hoặc đã bị xóa");
+    }
+  }
+
+  /**
    * Lấy snapshot danh sách userId của tất cả thành viên thuộc TẤT CẢ các kênh trong channelIds tại thời điểm hiện tại.
    * Loại bỏ toàn bộ userId trùng lặp.
    * Dùng khi tạo/cập nhật nhiệm vụ với recipientType = "current_members".
    */
   private async getMultiChannelMemberSnapshot(roomId: string, channelIds: string[]): Promise<string[]> {
-    const room = await this.roomModel.findOne({ _id: roomId });
+    const room = await this.roomModel.findOne({ _id: roomId, isDeleted: { $ne: true } });
     if (!room) return [];
 
     const memberSet = new Set<string>([room.ownerId]);
 
     for (const cId of channelIds) {
-      const channel = room.channels?.find((c: Channel) => c._id?.toString() === cId);
+      const channel = room.channels?.find(
+        (c: Channel) => c._id?.toString() === cId && c.isDeleted !== true,
+      );
       if (!channel) continue;
 
       if (channel.isPrivate) {
@@ -240,6 +267,8 @@ export class AssignmentsService {
       ? createDto.channelIds
       : (createDto.channelId ? [createDto.channelId] : []);
 
+    await this.assertActiveChannels(createDto.roomId, rawChannelIds);
+
     let finalRecipientMemberIds = createDto.recipientMemberIds || [];
     if (createDto.recipientType === "current_members") {
       // Snapshot thành viên của TẤT CẢ KÊNH được chọn (không trùng lặp)
@@ -312,8 +341,11 @@ export class AssignmentsService {
       : (updateDto.channelId ? [updateDto.channelId] : (assignment.channelIds?.length ? assignment.channelIds : (assignment.channelId ? [assignment.channelId] : [])));
 
     if (updateDto.channelIds || updateDto.channelId) {
+      await this.assertActiveChannels(assignment.roomId, rawChannelIds);
       assignment.channelIds = rawChannelIds;
       assignment.channelId = rawChannelIds[0] || "";
+    } else if (wasDraft && assignment.status === "published" && rawChannelIds.length > 0) {
+      await this.assertActiveChannels(assignment.roomId, rawChannelIds);
     }
 
     if (updateDto.recipientType === "current_members") {
