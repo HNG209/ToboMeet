@@ -318,6 +318,14 @@ export class ReportsService {
       room.status = "blocked";
       await room.save();
 
+      // Ghi nhận hoạt động khóa phòng bất đồng bộ
+      this.eventEmitter.emit("room.activity", {
+        roomId: room._id.toString(),
+        type: "BLOCKED",
+        reason: report.reason,
+        source: "report",
+      });
+
       // Kết thúc toàn bộ cuộc họp ongoing của phòng đó
       try {
         const activeMeetings = await this.meetingsService.getActiveMeeting(report.roomId, "");

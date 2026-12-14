@@ -24,6 +24,8 @@ import {
 import { User, UserDocument } from "../users/schemas/user.schema";
 import { MeetingsService } from "../meetings/meetings.service";
 import { MeetingsGateway } from "../meetings/meetings.gateway";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import { ROOM_ACTIVITY_EVENT } from "../rooms/room-activity.service";
 import * as path from "path";
 import * as fs from "fs";
 import * as nodemailer from "nodemailer";
@@ -45,6 +47,7 @@ export class AdminRoomsService {
     private readonly meetingsService: MeetingsService,
     @Inject(forwardRef(() => MeetingsGateway))
     private readonly meetingsGateway: MeetingsGateway,
+    private readonly eventEmitter: EventEmitter2,
   ) {
     // Khởi tạo mailer tương tự admin.service
     const host = process.env.SMTP_HOST || "smtp.gmail.com";
@@ -77,14 +80,13 @@ export class AdminRoomsService {
 
   async getStats() {
     const [total, active, disbanded] = await Promise.all([
-      this.roomModel.countDocuments({ isDeleted: { $ne: true } }),
+      this.roomModel.countDocuments({}),
       this.roomModel.countDocuments({
-        status: "active",
         isDeleted: { $ne: true },
+        $or: [{ status: "active" }, { status: { $exists: false } }],
       }),
       this.roomModel.countDocuments({
-        status: "disbanded",
-        isDeleted: { $ne: true },
+        $or: [{ status: "disbanded" }, { isDeleted: true }],
       }),
     ]);
 
@@ -103,7 +105,6 @@ export class AdminRoomsService {
   async getRoomsList(queryDto: {
     q?: string;
     status?: string;
-    type?: string;
     timeRange?: string;
     startDate?: string;
     endDate?: string;
@@ -117,12 +118,11 @@ export class AdminRoomsService {
     const skip = (page - 1) * limit;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const filter: any = { isDeleted: { $ne: true } };
+    const andConditions: any[] = [];
 
     // Search query q
-    if (queryDto.q) {
+    if (queryDto.q && queryDto.q.trim()) {
       const q = queryDto.q.trim();
-      // Tìm theo name hoặc code
       const ownerIds = await this.userModel
         .find({
           $or: [
@@ -131,25 +131,37 @@ export class AdminRoomsService {
           ],
         })
         .select("supabaseId")
+        .lean()
         .exec();
 
       const ownerSupabaseIds = ownerIds.map((u) => u.supabaseId);
 
-      filter.$or = [
-        { name: { $regex: q, $options: "i" } },
-        { code: { $regex: q, $options: "i" } },
-        { ownerId: { $in: ownerSupabaseIds } },
-      ];
+      andConditions.push({
+        $or: [
+          { name: { $regex: q, $options: "i" } },
+          { code: { $regex: q, $options: "i" } },
+          { ownerId: { $in: ownerSupabaseIds } },
+        ],
+      });
     }
 
-    // Filter status
+    // Filter status (hỗ trợ cả phòng đã giải tán bởi chủ phòng có isDeleted: true)
     if (queryDto.status && queryDto.status !== "all") {
-      filter.status = queryDto.status;
-    }
-
-    // Filter type
-    if (queryDto.type && queryDto.type !== "all") {
-      filter.type = queryDto.type;
+      if (queryDto.status === "disbanded") {
+        andConditions.push({
+          $or: [{ status: "disbanded" }, { isDeleted: true }],
+        });
+      } else if (queryDto.status === "active") {
+        andConditions.push({
+          isDeleted: { $ne: true },
+          $or: [{ status: "active" }, { status: { $exists: false } }],
+        });
+      } else {
+        andConditions.push({
+          status: queryDto.status,
+          isDeleted: { $ne: true },
+        });
+      }
     }
 
     // Filter time range
@@ -161,26 +173,33 @@ export class AdminRoomsService {
           now.getMonth(),
           now.getDate(),
         );
-        filter.createdAt = { $gte: startOfToday };
+        andConditions.push({ createdAt: { $gte: startOfToday } });
       } else if (queryDto.timeRange === "7days") {
         const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-        filter.createdAt = { $gte: sevenDaysAgo };
+        andConditions.push({ createdAt: { $gte: sevenDaysAgo } });
       } else if (queryDto.timeRange === "30days") {
         const thirtyDaysAgo = new Date(
           now.getTime() - 30 * 24 * 60 * 60 * 1000,
         );
-        filter.createdAt = { $gte: thirtyDaysAgo };
+        andConditions.push({ createdAt: { $gte: thirtyDaysAgo } });
       } else if (
         queryDto.timeRange === "custom" &&
-        queryDto.startDate &&
-        queryDto.endDate
+        (queryDto.startDate || queryDto.endDate)
       ) {
-        filter.createdAt = {
-          $gte: new Date(queryDto.startDate),
-          $lte: new Date(queryDto.endDate),
-        };
+        const dateFilter: Record<string, Date> = {};
+        if (queryDto.startDate) {
+          dateFilter.$gte = new Date(queryDto.startDate);
+        }
+        if (queryDto.endDate) {
+          const end = new Date(queryDto.endDate);
+          end.setHours(23, 59, 59, 999);
+          dateFilter.$lte = end;
+        }
+        andConditions.push({ createdAt: dateFilter });
       }
     }
+
+    const filter = andConditions.length > 0 ? { $and: andConditions } : {};
 
     // Sort mapping
     const sort: Record<string, 1 | -1> = {};
@@ -188,10 +207,6 @@ export class AdminRoomsService {
     const sortOrder = queryDto.sortOrder === "asc" ? 1 : -1;
     if (sortBy === "name") {
       sort.name = sortOrder;
-    } else if (sortBy === "membersCount") {
-      // Vì members là array, sort theo membersCount khó hơn nếu dùng find, nhưng ở đây có thể sort theo members length
-      // Mặc định sort theo createdAt
-      sort.createdAt = sortOrder;
     } else {
       sort.createdAt = sortOrder;
     }
@@ -209,11 +224,15 @@ export class AdminRoomsService {
 
     const roomsData = rooms.map((room) => {
       const owner = users.find((u) => u.supabaseId === room.ownerId);
+      const effectiveStatus =
+        room.isDeleted || room.status === "disbanded"
+          ? "disbanded"
+          : room.status || "active";
       return {
         id: room._id,
         name: room.name,
         code: room.code,
-        status: room.status || "active",
+        status: effectiveStatus,
         createdAt: (room as unknown as { createdAt: Date }).createdAt,
         membersCount: room.members?.length || 0,
         owner: {
@@ -232,9 +251,7 @@ export class AdminRoomsService {
   }
 
   async getRoomDetails(roomId: string) {
-    const room = await this.roomModel
-      .findOne({ _id: roomId, isDeleted: { $ne: true } })
-      .exec();
+    const room = await this.roomModel.findById(roomId).exec();
     if (!room) {
       throw new NotFoundException("Phòng không tồn tại");
     }
@@ -282,10 +299,12 @@ export class AdminRoomsService {
       };
     });
 
-    // Fetch activity log (timeline)
+    // Fetch activity log (timeline — mới nhất lên đầu)
     const activities = await this.activityModel
       .find({ roomId })
-      .sort({ createdAt: 1 })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean()
       .exec();
 
     // Stats calculations
@@ -311,8 +330,20 @@ export class AdminRoomsService {
     const totalChannels = (room.channels || []).filter(
       (c: any) => c.isDeleted !== true,
     ).length;
+    const roomMeetings = await this.meetingModel
+      .find({ roomId })
+      .select("meetingCode")
+      .lean()
+      .exec();
+    const roomMeetingCodes = roomMeetings
+      .map((m) => m.meetingCode)
+      .filter(Boolean);
     const totalMeetings =
-      (await this.meetingModel.countDocuments({ roomId }).exec()) || 0;
+      roomMeetingCodes.length > 0
+        ? await this.meetingSessionModel
+            .countDocuments({ meetingCode: { $in: roomMeetingCodes } })
+            .exec()
+        : 0;
     const totalMessages =
       (await this.activityModel
         .countDocuments({ roomId, type: "MESSAGE_SENT" })
@@ -336,11 +367,16 @@ export class AdminRoomsService {
       totalWhiteboards,
     };
 
+    const effectiveStatus =
+      room.isDeleted || room.status === "disbanded"
+        ? "disbanded"
+        : room.status || "active";
+
     return {
       id: room._id,
       name: room.name,
       code: room.code,
-      status: room.status || "active",
+      status: effectiveStatus,
       createdAt: (room as unknown as { createdAt: Date }).createdAt,
       owner: {
         displayName: owner?.displayName || "Người dùng ẩn danh",
@@ -354,14 +390,12 @@ export class AdminRoomsService {
   }
 
   async disbandRoom(roomId: string, reason: string, adminEmail: string) {
-    const room = await this.roomModel
-      .findOne({ _id: roomId, isDeleted: { $ne: true } })
-      .exec();
+    const room = await this.roomModel.findById(roomId).exec();
     if (!room) {
       throw new NotFoundException("Phòng không tồn tại");
     }
 
-    if (room.status === "disbanded") {
+    if (room.status === "disbanded" || room.isDeleted) {
       throw new BadRequestException("Phòng họp đã được giải tán trước đó");
     }
 
@@ -388,18 +422,18 @@ export class AdminRoomsService {
       console.error("Lỗi khi kết thúc cuộc họp trên LiveKit:", err);
     }
 
-    // 2. Update status to disbanded
+    // 2. Update status to disbanded (đồng bộ với RoomsService.disbandRoom)
     room.status = "disbanded";
+    room.isDeleted = true;
     await room.save();
 
-    // 3. Log RoomActivity
-    await this.activityModel.create({
+    // 3. Log RoomActivity bất đồng bộ (không chặn HTTP response)
+    this.eventEmitter.emit(ROOM_ACTIVITY_EVENT, {
       roomId: room._id.toString(),
       type: "DISBANDED",
-      metadata: {
-        details: `Giải tán bởi Admin: ${reason}`,
-        adminEmail,
-      },
+      adminEmail,
+      reason,
+      source: "admin",
     });
 
     // 4. Log Audit Log

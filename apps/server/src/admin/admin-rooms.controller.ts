@@ -35,7 +35,6 @@ export class AdminRoomsController {
     @Req() req,
     @Query("q") q?: string,
     @Query("status") status?: string,
-    @Query("type") type?: string,
     @Query("timeRange") timeRange?: string,
     @Query("startDate") startDate?: string,
     @Query("endDate") endDate?: string,
@@ -48,7 +47,6 @@ export class AdminRoomsController {
     return this.adminRoomsService.getRoomsList({
       q,
       status,
-      type,
       timeRange,
       startDate,
       endDate,

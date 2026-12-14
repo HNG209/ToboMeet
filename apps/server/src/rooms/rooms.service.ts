@@ -11,10 +11,7 @@ import { Model } from "mongoose";
 import { Room, RoomDocument } from "./schemas/room.schema";
 import { CreateRoomDto } from "./dto/create-room.dto";
 import { User, UserDocument } from "../users/schemas/user.schema";
-import {
-  RoomActivity,
-  RoomActivityDocument,
-} from "./schemas/room-activity.schema";
+import { RoomActivityService } from "./room-activity.service";
 import {
   ErrorCode,
   RoomMemberResponse,
@@ -38,8 +35,7 @@ export class RoomsService {
     @InjectModel(User.name) private userModel: Model<UserDocument>,
     @Inject(forwardRef(() => MeetingsService))
     private readonly meetingsService: MeetingsService,
-    @InjectModel(RoomActivity.name)
-    private activityModel: Model<RoomActivityDocument>,
+    private readonly roomActivityService: RoomActivityService,
     private readonly roomsGateway: RoomsGateway,
   ) { }
 
@@ -75,13 +71,11 @@ export class RoomsService {
       channels: [{ name: "General" }],
     });
 
-    await this.activityModel.create({
+    this.roomActivityService.logAsync({
       roomId: room._id.toString(),
       type: "CREATED",
-      metadata: {
-        userId,
-        details: "Phòng được tạo bởi chủ phòng",
-      },
+      actorId: userId,
+      newName: room.name,
     });
 
     const roomResponse = mapToRoomResponse(room, userId);
@@ -239,23 +233,15 @@ export class RoomsService {
     }
     // ==========================================
 
-    const opName = operatorUser?.displayName || "Người dùng";
-    const newOwnerName = newOwnerUser?.displayName || "Thành viên";
-    const message = `${opName} đã chuyển quyền Chủ phòng cho ${newOwnerName}.`;
-
-    await this.activityModel.create({
+    this.roomActivityService.logAsync({
       roomId,
       type: "OWNER_TRANSFERRED",
-      metadata: {
-        userId: operatorId,
-        actorId: operatorId,
-        actorName: opName,
-        targetUserId: newOwnerId,
-        targetUserName: newOwnerName,
-        oldRole: "owner",
-        newRole: "owner",
-        details: message,
-      },
+      actorId: operatorId,
+      actorName: operatorUser?.displayName,
+      targetUserId: newOwnerId,
+      targetUserName: newOwnerUser?.displayName,
+      oldRole: "owner",
+      newRole: "owner",
     });
 
     const updatedRoomPayload = mapToRoomResponse(room);
@@ -401,6 +387,15 @@ export class RoomsService {
       member: newMemberPayload,
     });
 
+    // Ghi nhận nhật ký hoạt động bất đồng bộ
+    this.roomActivityService.logAsync({
+      roomId: room._id.toString(),
+      type: "USER_JOINED",
+      actorId: userId,
+      actorName: userInfo?.displayName,
+      source: "join_code",
+    });
+
     const roomResponse = mapToRoomResponse(room, userId);
 
     // Đồng bộ phòng vừa tham gia sang tất cả thiết bị khác của chính người dùng
@@ -449,6 +444,13 @@ export class RoomsService {
         room.status = "disbanded";
         room.isDeleted = true;
         await room.save();
+
+        this.roomActivityService.logAsync({
+          roomId,
+          type: "DISBANDED",
+          actorId: userId,
+          source: "owner_left",
+        });
 
         // Đồng bộ giải tán phòng sang tất cả thiết bị khác của chủ phòng
         this.roomsGateway.notifyUserRoomRemoved(
@@ -501,6 +503,23 @@ export class RoomsService {
     room.markModified("members");
     await room.save();
 
+    // Ghi nhận nhật ký hoạt động bất đồng bộ
+    if (newOwnerId) {
+      this.roomActivityService.logAsync({
+        roomId,
+        type: "OWNER_TRANSFERRED",
+        actorId: userId,
+        targetUserId: newOwnerId,
+        oldRole: "owner",
+        newRole: "owner",
+      });
+    }
+    this.roomActivityService.logAsync({
+      roomId,
+      type: "USER_LEFT",
+      actorId: userId,
+    });
+
     // Phát tín hiệu realtime bất đồng bộ qua user_${uid} cho các thành viên còn lại trong phòng
     const remainingMemberIds = getActiveRoomMemberUserIds(room);
     this.roomsGateway.notifyUsersRoomUpdatedAsync(remainingMemberIds, {
@@ -528,6 +547,12 @@ export class RoomsService {
     room.status = "disbanded";
     room.isDeleted = true;
     await room.save();
+
+    this.roomActivityService.logAsync({
+      roomId,
+      type: "DISBANDED",
+      actorId: userId,
+    });
 
     // Đồng bộ giải tán phòng sang tất cả thiết bị khác của chính chủ phòng
     this.roomsGateway.notifyUserRoomRemoved(
@@ -661,16 +686,13 @@ export class RoomsService {
     room.name = name;
     await room.save();
 
-    // Ghi nhận hoạt động
-    const userInfo = await this.userModel.findOne({ supabaseId: userId });
-    const actorName = userInfo?.displayName || "Người dùng";
-    await this.activityModel.create({
+    // Ghi nhận hoạt động bất đồng bộ (tự tra tên user ở background, không chặn response)
+    this.roomActivityService.logAsync({
       roomId,
       type: "RENAMED",
-      metadata: {
-        userId,
-        details: `${actorName} đã đổi tên phòng từ "${oldName}" thành "${name}".`,
-      },
+      actorId: userId,
+      oldName,
+      newName: name,
     });
 
     const updatedRoomPayload = mapToRoomResponse(room);

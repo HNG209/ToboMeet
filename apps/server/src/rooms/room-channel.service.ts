@@ -24,6 +24,7 @@ import {
 import { RoomMemberResponse, RoomResponse } from "@tobomeet/shared/types";
 import { Channel } from "./schemas/channel.schema";
 import { MeetingsService } from "../meetings/meetings.service";
+import { RoomActivityService } from "./room-activity.service";
 
 @Injectable()
 export class RoomChannelService {
@@ -34,6 +35,7 @@ export class RoomChannelService {
     @InjectModel(User.name) private userModel: Model<UserDocument>,
     @Inject(forwardRef(() => MeetingsService))
     private readonly meetingsService: MeetingsService,
+    private readonly roomActivityService: RoomActivityService,
     private readonly roomsGateway: RoomsGateway,
   ) {}
 
@@ -117,6 +119,15 @@ export class RoomChannelService {
       roomId: room._id.toString(),
       channel: channelPayload,
       createdBy: userId,
+    });
+
+    this.roomActivityService.logAsync({
+      roomId: room._id.toString(),
+      type: "CHANNEL_CREATED",
+      actorId: userId,
+      channelId: savedChannel._id?.toString(),
+      channelName: savedChannel.name,
+      isPrivate: !!savedChannel.isPrivate,
     });
 
     return mapToRoomResponse(room, userId);
@@ -246,6 +257,16 @@ export class RoomChannelService {
       targetUserId,
       newRole,
       channel: channelPayload,
+    });
+
+    this.roomActivityService.logAsync({
+      roomId: room._id.toString(),
+      type: "CHANNEL_ROLE_UPDATED",
+      actorId: userId,
+      targetUserId,
+      channelId,
+      channelName: channel.name,
+      newRole,
     });
 
     return mapToRoomResponse(room, userId);
@@ -453,6 +474,27 @@ export class RoomChannelService {
       }
     }
 
+    if (isAddingToRoom) {
+      this.roomActivityService.logAsync({
+        roomId: roomIdStr,
+        type: "USER_JOINED",
+        actorId: userId,
+        targetUserId: resolvedTargetId,
+        targetUserName: targetUser.displayName,
+        source: "added_by_member",
+      });
+    }
+
+    this.roomActivityService.logAsync({
+      roomId: roomIdStr,
+      type: "CHANNEL_MEMBER_ADDED",
+      actorId: userId,
+      targetUserId: resolvedTargetId,
+      targetUserName: targetUser.displayName,
+      channelId,
+      channelName: channel.name,
+    });
+
     return mapToRoomResponse(room, userId);
   }
 
@@ -541,6 +583,15 @@ export class RoomChannelService {
       isPrivate: !!channel.isPrivate,
       channel: channelPayload,
     });
+
+    this.roomActivityService.logAsync({
+      roomId: room._id.toString(),
+      type: "CHANNEL_MEMBER_REMOVED",
+      actorId: userId,
+      targetUserId,
+      channelId,
+      channelName: channel.name,
+    });
   }
 
   /**
@@ -624,6 +675,14 @@ export class RoomChannelService {
       recipientUserIds,
     );
 
+    this.roomActivityService.logAsync({
+      roomId: room._id.toString(),
+      type: "CHANNEL_MEMBER_LEFT",
+      actorId: userId,
+      channelId,
+      channelName: channel.name,
+    });
+
     this.logger.log(
       `[leaveChannel] User ${userId} đã rời kênh riêng tư ${channel.name} trong phòng ${roomId}`,
     );
@@ -673,6 +732,7 @@ export class RoomChannelService {
       throw new BadRequestException("Tên kênh đã tồn tại");
     }
 
+    const oldChannelName = channel.name;
     channel.name = trimmedNewName;
     room.markModified("channels");
     await room.save();
@@ -684,6 +744,16 @@ export class RoomChannelService {
       roomId: room._id.toString(),
       channelId,
       name: trimmedNewName,
+    });
+
+    this.roomActivityService.logAsync({
+      roomId: room._id.toString(),
+      type: "CHANNEL_RENAMED",
+      actorId: userId,
+      channelId,
+      channelName: trimmedNewName,
+      oldName: oldChannelName,
+      newName: trimmedNewName,
     });
 
     return mapToRoomResponse(room, userId);
@@ -758,6 +828,14 @@ export class RoomChannelService {
       channelId,
       channelName: deletedChannelName,
       deletedBy: userId,
+    });
+
+    this.roomActivityService.logAsync({
+      roomId: roomIdStr,
+      type: "CHANNEL_DELETED",
+      actorId: userId,
+      channelId,
+      channelName: deletedChannelName,
     });
 
     this.logger.log(

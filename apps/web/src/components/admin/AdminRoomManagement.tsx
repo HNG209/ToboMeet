@@ -28,7 +28,6 @@ export default function AdminRoomManagement() {
   // States
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
-  const [type, setType] = useState("all");
   const [timeRange, setTimeRange] = useState("all");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -36,40 +35,29 @@ export default function AdminRoomManagement() {
   const [sortBy, setSortBy] = useState("createdAt");
   const [sortOrder, setSortOrder] = useState("desc");
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
-   const [isOpenStatusDropdown, setIsOpenStatusDropdown] = useState(false);
-  const [isOpenTypeDropdown, setIsOpenTypeDropdown] = useState(false);
+  const [isOpenStatusDropdown, setIsOpenStatusDropdown] = useState(false);
   const [isOpenTimeRangeDropdown, setIsOpenTimeRangeDropdown] = useState(false);
 
   // Close dropdown on click outside
   React.useEffect(() => {
-    if (!isOpenStatusDropdown && !isOpenTypeDropdown && !isOpenTimeRangeDropdown) return;
+    if (!isOpenStatusDropdown && !isOpenTimeRangeDropdown) return;
     const handleClose = () => {
       setIsOpenStatusDropdown(false);
-      setIsOpenTypeDropdown(false);
       setIsOpenTimeRangeDropdown(false);
     };
     window.addEventListener("click", handleClose);
     return () => window.removeEventListener("click", handleClose);
-  }, [isOpenStatusDropdown, isOpenTypeDropdown, isOpenTimeRangeDropdown]);
+  }, [isOpenStatusDropdown, isOpenTimeRangeDropdown]);
 
   const toggleStatusDropdown = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setIsOpenTypeDropdown(false);
     setIsOpenTimeRangeDropdown(false);
     setIsOpenStatusDropdown(!isOpenStatusDropdown);
-  };
-
-  const toggleTypeDropdown = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setIsOpenStatusDropdown(false);
-    setIsOpenTimeRangeDropdown(false);
-    setIsOpenTypeDropdown(!isOpenTypeDropdown);
   };
 
   const toggleTimeRangeDropdown = (e: React.MouseEvent) => {
     e.stopPropagation();
     setIsOpenStatusDropdown(false);
-    setIsOpenTypeDropdown(false);
     setIsOpenTimeRangeDropdown(!isOpenTimeRangeDropdown);
   };
 
@@ -78,7 +66,6 @@ export default function AdminRoomManagement() {
   const { data: listData, isLoading, refetch } = useGetAdminRoomsQuery({
     q,
     status,
-    type,
     timeRange,
     startDate: startDate || undefined,
     endDate: endDate || undefined,
@@ -146,12 +133,12 @@ export default function AdminRoomManagement() {
         </div>
       )}
 
-      {/* Search & Filters */}
-      <div className="bg-white border border-slate-200 rounded-3xl p-5 shadow-xs space-y-4">
-        <div className="flex flex-col md:flex-row gap-3">
+      {/* Search & Filters (chung 1 hàng, đồng bộ viền slate-200) */}
+      <div className="bg-white border border-slate-200 rounded-3xl p-4 shadow-xs space-y-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
           {/* Search Box */}
-          <div className="flex-1 bg-slate-50 border border-slate-150 rounded-2xl px-4 py-2.5 flex items-center gap-2">
-            <Search className="w-5 h-5 text-slate-400 shrink-0" />
+          <div className="flex-1 h-[48px] bg-slate-50 border border-slate-200 hover:border-slate-300 focus-within:bg-white focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-100 rounded-2xl px-4 flex items-center gap-2 transition-all">
+            <Search className="w-4 h-4 text-slate-400 shrink-0" />
             <input
               type="text"
               value={q}
@@ -160,44 +147,57 @@ export default function AdminRoomManagement() {
                 setPage(1);
               }}
               placeholder={t("rooms_search_placeholder")}
-              className="w-full bg-transparent border-0 p-0 text-sm font-bold text-slate-800 focus:ring-0 focus:outline-none"
+              className="w-full bg-transparent border-0 p-0 text-sm font-semibold text-slate-800 placeholder:text-slate-400 focus:ring-0 focus:outline-none"
             />
             {q && (
-              <button onClick={() => setQ("")} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setQ("");
+                  setPage(1);
+                }}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             )}
           </div>
-        </div>
 
-        {/* Dropdown Filters */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {/* Filter Status Custom Dropdown */}
-          <div className="relative flex flex-col">
-            <div 
+          <div className="relative flex flex-col w-full md:w-48 shrink-0">
+            <div
               onClick={toggleStatusDropdown}
-              className="bg-slate-50 border border-slate-150 rounded-2xl px-4 py-2 flex flex-col justify-center cursor-pointer hover:border-slate-200 transition-colors h-[48px] select-none"
+              className={`bg-slate-50 border rounded-2xl px-4 py-2 flex flex-col justify-center cursor-pointer transition-all h-[48px] select-none ${
+                isOpenStatusDropdown
+                  ? "bg-white border-brand-400 ring-2 ring-brand-100"
+                  : "border-slate-200 hover:border-slate-300"
+              }`}
             >
-              <label className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 cursor-pointer">
+              <label className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-0.5 cursor-pointer">
                 {t("filter_status")}
               </label>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-700">
+                <span className="text-xs font-bold text-slate-700 truncate">
                   {status === "all" && t("filter_all")}
                   {status === "active" && t("room_status_active")}
                   {status === "disbanded" && t("room_status_disbanded")}
+                  {status === "blocked" && t("room_status_blocked")}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${
+                    isOpenStatusDropdown ? "rotate-180" : ""
+                  }`}
+                />
               </div>
             </div>
 
-            {/* Dropdown Options Menu */}
             {isOpenStatusDropdown && (
-              <div className="absolute top-[54px] left-0 right-0 bg-white border border-slate-150 rounded-xl shadow-lg shadow-slate-100/50 py-1.5 z-30 animate-in fade-in slide-in-from-top-2 duration-150 transform origin-top overflow-hidden">
+              <div className="absolute top-[54px] left-0 right-0 bg-white border border-slate-200 rounded-xl shadow-lg shadow-slate-200/60 py-1.5 z-30 animate-in fade-in slide-in-from-top-2 duration-150 transform origin-top overflow-hidden">
                 {[
                   { value: "all", label: t("filter_all") },
                   { value: "active", label: t("room_status_active") },
                   { value: "disbanded", label: t("room_status_disbanded") },
+                  { value: "blocked", label: t("room_status_blocked") },
                 ].map((option) => (
                   <button
                     key={option.value}
@@ -207,57 +207,9 @@ export default function AdminRoomManagement() {
                       setPage(1);
                       setIsOpenStatusDropdown(false);
                     }}
-                    className={`w-full text-left px-4 h-[42px] flex items-center text-xs transition-all duration-150 ${
+                    className={`w-full text-left px-4 h-[40px] flex items-center text-xs transition-all duration-150 cursor-pointer ${
                       status === option.value
-                        ? "bg-brand-50/60 text-brand-700 font-bold"
-                        : "text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-800"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Filter Type Custom Dropdown */}
-          <div className="relative flex flex-col">
-            <div 
-              onClick={toggleTypeDropdown}
-              className="bg-slate-50 border border-slate-150 rounded-2xl px-4 py-2 flex flex-col justify-center cursor-pointer hover:border-slate-200 transition-colors h-[48px] select-none"
-            >
-              <label className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 cursor-pointer">
-                {t("filter_type")}
-              </label>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-700">
-                  {type === "all" && t("filter_all")}
-                  {type === "meeting" && t("room_type_meeting")}
-                  {type === "classroom" && t("room_type_classroom")}
-                </span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              </div>
-            </div>
-
-            {/* Dropdown Options Menu */}
-            {isOpenTypeDropdown && (
-              <div className="absolute top-[54px] left-0 right-0 bg-white border border-slate-150 rounded-xl shadow-lg shadow-slate-100/50 py-1.5 z-30 animate-in fade-in slide-in-from-top-2 duration-150 transform origin-top overflow-hidden">
-                {[
-                  { value: "all", label: t("filter_all") },
-                  { value: "meeting", label: t("room_type_meeting") },
-                  { value: "classroom", label: t("room_type_classroom") },
-                ].map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => {
-                      setType(option.value);
-                      setPage(1);
-                      setIsOpenTypeDropdown(false);
-                    }}
-                    className={`w-full text-left px-4 h-[42px] flex items-center text-xs transition-all duration-150 ${
-                      type === option.value
-                        ? "bg-brand-50/60 text-brand-700 font-bold"
+                        ? "bg-brand-50/70 text-brand-700 font-bold"
                         : "text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-800"
                     }`}
                   >
@@ -269,29 +221,36 @@ export default function AdminRoomManagement() {
           </div>
 
           {/* Filter Time Range Custom Dropdown */}
-          <div className="relative flex flex-col">
-            <div 
+          <div className="relative flex flex-col w-full md:w-48 shrink-0">
+            <div
               onClick={toggleTimeRangeDropdown}
-              className="bg-slate-50 border border-slate-150 rounded-2xl px-4 py-2 flex flex-col justify-center cursor-pointer hover:border-slate-200 transition-colors h-[48px] select-none"
+              className={`bg-slate-50 border rounded-2xl px-4 py-2 flex flex-col justify-center cursor-pointer transition-all h-[48px] select-none ${
+                isOpenTimeRangeDropdown
+                  ? "bg-white border-brand-400 ring-2 ring-brand-100"
+                  : "border-slate-200 hover:border-slate-300"
+              }`}
             >
-              <label className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1 cursor-pointer">
+              <label className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-0.5 cursor-pointer">
                 {t("filter_created")}
               </label>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-700">
+                <span className="text-xs font-bold text-slate-700 truncate">
                   {timeRange === "all" && t("filter_all")}
                   {timeRange === "today" && t("filter_today")}
                   {timeRange === "7days" && t("filter_7days")}
                   {timeRange === "30days" && t("filter_30days")}
                   {timeRange === "custom" && t("filter_custom")}
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform duration-150 ${
+                    isOpenTimeRangeDropdown ? "rotate-180" : ""
+                  }`}
+                />
               </div>
             </div>
 
-            {/* Dropdown Options Menu */}
             {isOpenTimeRangeDropdown && (
-              <div className="absolute top-[54px] left-0 right-0 bg-white border border-slate-150 rounded-xl shadow-lg shadow-slate-100/50 py-1.5 z-30 animate-in fade-in slide-in-from-top-2 duration-150 transform origin-top overflow-hidden">
+              <div className="absolute top-[54px] left-0 right-0 bg-white border border-slate-200 rounded-xl shadow-lg shadow-slate-200/60 py-1.5 z-30 animate-in fade-in slide-in-from-top-2 duration-150 transform origin-top overflow-hidden">
                 {[
                   { value: "all", label: t("filter_all") },
                   { value: "today", label: t("filter_today") },
@@ -307,9 +266,9 @@ export default function AdminRoomManagement() {
                       setPage(1);
                       setIsOpenTimeRangeDropdown(false);
                     }}
-                    className={`w-full text-left px-4 h-[42px] flex items-center text-xs transition-all duration-150 ${
+                    className={`w-full text-left px-4 h-[40px] flex items-center text-xs transition-all duration-150 cursor-pointer ${
                       timeRange === option.value
-                        ? "bg-brand-50/60 text-brand-700 font-bold"
+                        ? "bg-brand-50/70 text-brand-700 font-bold"
                         : "text-slate-600 font-medium hover:bg-slate-50 hover:text-slate-800"
                     }`}
                   >
@@ -319,9 +278,12 @@ export default function AdminRoomManagement() {
               </div>
             )}
           </div>
+        </div>
 
-          {timeRange === "custom" && (
-            <div className="col-span-2 md:col-span-1 bg-slate-50 border border-slate-150 rounded-2xl px-3 py-2 flex items-center gap-2">
+        {/* Custom Date Range Picker */}
+        {timeRange === "custom" && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <div className="h-[42px] bg-slate-50 border border-slate-200 focus-within:bg-white focus-within:border-brand-400 focus-within:ring-2 focus-within:ring-brand-100 rounded-2xl px-3.5 flex items-center gap-2 transition-all">
               <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
               <input
                 type="date"
@@ -330,7 +292,7 @@ export default function AdminRoomManagement() {
                   setStartDate(e.target.value);
                   setPage(1);
                 }}
-                className="w-full bg-transparent border-0 p-0 text-xs font-bold text-slate-700 focus:ring-0 focus:outline-none"
+                className="bg-transparent border-0 p-0 text-xs font-semibold text-slate-700 focus:ring-0 focus:outline-none"
               />
               <span className="text-slate-400 text-xs font-bold">-</span>
               <input
@@ -340,11 +302,11 @@ export default function AdminRoomManagement() {
                   setEndDate(e.target.value);
                   setPage(1);
                 }}
-                className="w-full bg-transparent border-0 p-0 text-xs font-bold text-slate-700 focus:ring-0 focus:outline-none"
+                className="bg-transparent border-0 p-0 text-xs font-semibold text-slate-700 focus:ring-0 focus:outline-none"
               />
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Room Table */}
@@ -361,7 +323,6 @@ export default function AdminRoomManagement() {
                 </th>
                 <th className="px-6 py-4">{t("col_room_code")}</th>
                 <th className="px-6 py-4">{t("col_room_host")}</th>
-                <th className="px-6 py-4">{t("col_room_type")}</th>
                 <th className="px-6 py-4 text-center">{t("col_room_members")}</th>
                 <th className="px-6 py-4">{t("col_room_status")}</th>
                 <th className="px-6 py-4 cursor-pointer" onClick={() => handleSort("createdAt")}>
@@ -376,25 +337,22 @@ export default function AdminRoomManagement() {
             <tbody className="divide-y divide-slate-100 font-bold text-slate-800">
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-slate-400 font-medium">
+                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400 font-medium">
                     {t("loading_title")}
                   </td>
                 </tr>
               ) : !listData || listData.rooms.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-6 py-12 text-center text-slate-400 font-medium">
+                  <td colSpan={7} className="px-6 py-12 text-center text-slate-400 font-medium">
                     {t("no_rooms_found")}
                   </td>
                 </tr>
               ) : (
                 listData.rooms.map((room: any) => (
                   <tr key={room.id} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="px-6 py-4 max-w-[150px] truncate">{room.name}</td>
+                    <td className="px-6 py-4 max-w-[180px] truncate">{room.name}</td>
                     <td className="px-6 py-4 font-mono font-black text-slate-600">{room.code}</td>
-                    <td className="px-6 py-4 max-w-[140px] truncate">{room.owner.displayName}</td>
-                    <td className="px-6 py-4">
-                      {room.type === "classroom" ? t("room_type_classroom") : t("room_type_meeting")}
-                    </td>
+                    <td className="px-6 py-4 max-w-[160px] truncate">{room.owner.displayName}</td>
                     <td className="px-6 py-4 text-center">{room.membersCount}</td>
                     <td className="px-6 py-4">
                       <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${getStatusBadge(room.status)}`}>

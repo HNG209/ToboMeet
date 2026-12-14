@@ -14,6 +14,7 @@ import { MeetingsModule } from "../meetings/meetings.module";
 import { RoomsGateway } from "./rooms.gateway";
 import { RoomMemberService } from "./room-member.service";
 import { RoomChannelService } from "./room-channel.service";
+import { RoomActivityService } from "./room-activity.service";
 
 @Module({
   imports: [
@@ -31,8 +32,15 @@ import { RoomChannelService } from "./room-channel.service";
     RoomsService,
     RoomMemberService,
     RoomChannelService,
+    RoomActivityService,
     RoomsGateway,
   ],
-  exports: [RoomsService, RoomMemberService, RoomChannelService, RoomsGateway],
+  exports: [
+    RoomsService,
+    RoomMemberService,
+    RoomChannelService,
+    RoomActivityService,
+    RoomsGateway,
+  ],
 })
 export class RoomsModule {}

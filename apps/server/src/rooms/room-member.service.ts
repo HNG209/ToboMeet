@@ -13,10 +13,7 @@ import { RoomResponse, RoomMemberResponse } from "@tobomeet/shared/types";
 import { RoomsGateway } from "./rooms.gateway";
 import { Room, RoomDocument } from "./schemas/room.schema";
 import { User, UserDocument } from "../users/schemas/user.schema";
-import {
-  RoomActivity,
-  RoomActivityDocument,
-} from "./schemas/room-activity.schema";
+import { RoomActivityService } from "./room-activity.service";
 import {
   getActiveRoomMemberUserIds,
   mapToRoomResponse,
@@ -30,8 +27,7 @@ export class RoomMemberService {
     private eventEmitter: EventEmitter2,
     @InjectModel(Room.name) private roomModel: Model<RoomDocument>,
     @InjectModel(User.name) private userModel: Model<UserDocument>,
-    @InjectModel(RoomActivity.name)
-    private activityModel: Model<RoomActivityDocument>,
+    private readonly roomActivityService: RoomActivityService,
     private readonly roomsGateway: RoomsGateway,
   ) { }
 
@@ -300,6 +296,15 @@ export class RoomMemberService {
       roomId: roomIdStr,
     });
 
+    this.roomActivityService.logAsync({
+      roomId: roomIdStr,
+      type: "USER_JOINED",
+      actorId: userId,
+      targetUserId,
+      targetUserName: targetUser.displayName,
+      source: "added_by_member",
+    });
+
     return roomResponsePayload;
   }
 
@@ -370,20 +375,13 @@ export class RoomMemberService {
       room.markModified("channels");
     }
 
-    const [operatorUser, targetUser] = await Promise.all([
-      this.userModel.findOne({ supabaseId: operatorId }),
-      this.userModel.findOne({ supabaseId: targetUserId }),
-      room.save(),
-    ]);
+    await room.save();
 
-    await this.activityModel.create({
+    this.roomActivityService.logAsync({
       roomId,
       type: "MEMBER_REMOVED",
-      metadata: {
-        userId: operatorId,
-        targetUserId,
-        details: `${operatorUser?.displayName || "Chủ phòng"} đã xóa ${targetUser?.displayName || "Thành viên"} khỏi phòng.`,
-      },
+      actorId: operatorId,
+      targetUserId,
     });
 
     this.eventEmitter.emit("notification.kicked", {
@@ -500,19 +498,16 @@ export class RoomMemberService {
         ? `${opName} đã bổ nhiệm ${tarName} làm Phó phòng.`
         : `${opName} đã thu hồi quyền Phó phòng của ${tarName}.`;
 
-    await this.activityModel.create({
+    this.roomActivityService.logAsync({
       roomId,
       type: "ROLE_UPDATED",
-      metadata: {
-        userId: operatorId,
-        actorId: operatorId,
-        actorName: opName,
-        targetUserId,
-        targetUserName: tarName,
-        oldRole,
-        newRole,
-        details: message,
-      },
+      actorId: operatorId,
+      actorName: opName,
+      targetUserId,
+      targetUserName: tarName,
+      oldRole,
+      newRole,
+      details: message,
     });
 
     const activeMemberIds = getActiveRoomMemberUserIds(room);
