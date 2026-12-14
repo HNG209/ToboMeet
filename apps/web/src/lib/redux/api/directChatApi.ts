@@ -39,6 +39,7 @@ export const directChatApi = baseApi.injectEndpoints({
         url: "/direct-chat/conversations",
         method: "GET",
       }),
+      keepUnusedDataFor: Infinity,
       providesTags: (result) =>
         result
           ? [
@@ -56,6 +57,7 @@ export const directChatApi = baseApi.injectEndpoints({
         url: `/direct-chat/conversations/${id}`,
         method: "GET",
       }),
+      keepUnusedDataFor: Infinity,
       providesTags: (_result, _error, id) => [
         { type: "DirectConversation", id },
       ],
@@ -211,7 +213,6 @@ export const directChatApi = baseApi.injectEndpoints({
         url: `/direct-chat/messages/${messageId}`,
         method: "DELETE",
       }),
-      invalidatesTags: [{ type: "DirectConversation", id: "LIST" }],
     }),
 
     getChatUploadUrl: builder.mutation<UploadUrlResponse, GetUploadUrlPayload>({
@@ -246,7 +247,6 @@ export const directChatApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { conversationId }) => [
         { type: "DirectMessage", id: `PINS_${conversationId}` },
-        { type: "DirectConversation", id: "LIST" },
       ],
     }),
 
@@ -264,7 +264,6 @@ export const directChatApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { conversationId }) => [
         { type: "DirectMessage", id: `PINS_${conversationId}` },
-        { type: "DirectConversation", id: "LIST" },
       ],
     }),
   }),

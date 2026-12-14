@@ -489,6 +489,15 @@ export class DirectChatService {
       throw new BadRequestException("Không thể tương tác với tin nhắn đã xóa");
     }
 
+    const conversationId = message.conversationId.toString();
+    const conversation = await this.conversationModel
+      .findById(conversationId)
+      .select("participantIds")
+      .lean();
+    if (!conversation || !conversation.participantIds?.includes(currentUserId)) {
+      throw new ForbiddenException("Bạn không có quyền thao tác trên cuộc trò chuyện này");
+    }
+
     // 1. Gỡ bỏ user khỏi tất cả các reaction hiện tại trên tin nhắn này
     const reactions = (message.reactions || []).map((r) => ({
       emoji: r.emoji,
@@ -525,17 +534,17 @@ export class DirectChatService {
     message.reactions = cleanReactions as any;
     await message.save();
 
-    const conversationId = message.conversationId.toString();
-    try {
-      if (this.appGateway?.server) {
-        this.appGateway.server.to(`chat_${conversationId}`).emit("chat:reaction_updated", {
-          messageId,
-          reactions: cleanReactions,
-        });
-      }
-    } catch (socketErr) {
-      console.error("[DirectChat] Socket emit reaction error:", socketErr);
-    }
+    // Phát bất đồng bộ tới toàn bộ thiết bị của cả 2 người dùng qua user_${uid}
+    // để cache & UI đồng bộ kể cả khi không ở trong phòng chat_${conversationId}
+    this.appGateway.emitToUsersAsync(
+      conversation.participantIds,
+      "chat:reaction_updated",
+      {
+        conversationId,
+        messageId,
+        reactions: cleanReactions,
+      },
+    );
 
     return { messageId, reactions: cleanReactions };
   }
@@ -625,6 +634,10 @@ export class DirectChatService {
     }
 
     const conversationId = message.conversationId.toString();
+    const conversation = await this.conversationModel
+      .findById(conversationId)
+      .select("participantIds")
+      .lean();
 
     // Nếu tin nhắn đang được ghim, tự động gỡ bỏ khỏi danh sách ghim
     const wasPinned = Boolean(message.isPinned);
@@ -642,26 +655,34 @@ export class DirectChatService {
     message.attachments = [];
     await message.save();
 
+    // Nếu tin nhắn bị thu hồi là tin nhắn mới nhất của cuộc trò chuyện -> cập nhật preview
+    let updatedPreview: string | undefined;
+    const latestMsg = await this.messageModel
+      .findOne({ conversationId: message.conversationId })
+      .sort({ createdAt: -1 })
+      .select("_id")
+      .lean();
+    if (latestMsg && latestMsg._id.toString() === messageId) {
+      updatedPreview = "Tin nhắn đã bị thu hồi";
+      await this.conversationModel.findByIdAndUpdate(conversationId, {
+        $set: { lastMessagePreview: updatedPreview },
+      });
+    }
+
     let updatedPinnedMessages: any[] = [];
     if (wasPinned) {
       updatedPinnedMessages = await this.getPinnedMessagesDetail(conversationId);
     }
 
-    try {
-      if (this.appGateway?.server) {
-        this.appGateway.server.to(`chat_${conversationId}`).emit("chat:message_deleted", {
-          messageId,
-          conversationId,
-          wasPinned,
-          pinnedMessages: updatedPinnedMessages,
-        });
-        console.log(`[DirectChat] Emitted chat:message_deleted to chat_${conversationId} for message ${messageId}`);
-      } else {
-        console.warn("[DirectChat] appGateway.server is not initialized during deleteMessage!");
-      }
-    } catch (socketErr) {
-      console.error("[DirectChat] Socket emit delete error:", socketErr);
-    }
+    const participantIds = conversation?.participantIds || [currentUserId];
+    this.appGateway.emitToUsersAsync(participantIds, "chat:message_deleted", {
+      messageId,
+      conversationId,
+      deletedAt: message.deletedAt.toISOString(),
+      wasPinned,
+      pinnedMessages: updatedPinnedMessages,
+      ...(updatedPreview ? { lastMessagePreview: updatedPreview } : {}),
+    });
 
     return { messageId, deletedAt: message.deletedAt, wasPinned };
   }
@@ -875,19 +896,16 @@ export class DirectChatService {
       avatarUrl: null,
     };
 
-    // 7. Emit Socket.io realtime event
-    try {
-      if (this.appGateway?.server) {
-        this.appGateway.server.to(`chat_${conversationId}`).emit("chat:message_pinned", {
-          conversationId,
-          message: populatedMsg,
-          pinnedMessages: detailedPinnedList,
-        });
-        console.log(`[DirectChat] Emitted chat:message_pinned to chat_${conversationId}`);
-      }
-    } catch (socketErr) {
-      console.error("[DirectChat] Socket emit message_pinned error:", socketErr);
-    }
+    // 7. Emit Socket.io realtime event bất đồng bộ qua user_${uid} tới cả 2 thành viên
+    this.appGateway.emitToUsersAsync(
+      conversation.participantIds,
+      "chat:message_pinned",
+      {
+        conversationId,
+        message: populatedMsg,
+        pinnedMessages: detailedPinnedList,
+      },
+    );
 
     return {
       success: true,
@@ -934,19 +952,16 @@ export class DirectChatService {
     // 3. Lấy danh sách chi tiết các tin ghim còn lại
     const detailedPinnedList = await this.getPinnedMessagesDetail(conversationId);
 
-    // 4. Emit Socket.io realtime event
-    try {
-      if (this.appGateway?.server) {
-        this.appGateway.server.to(`chat_${conversationId}`).emit("chat:message_unpinned", {
-          conversationId,
-          messageId,
-          pinnedMessages: detailedPinnedList,
-        });
-        console.log(`[DirectChat] Emitted chat:message_unpinned to chat_${conversationId}`);
-      }
-    } catch (socketErr) {
-      console.error("[DirectChat] Socket emit message_unpinned error:", socketErr);
-    }
+    // 4. Emit Socket.io realtime event bất đồng bộ qua user_${uid} tới cả 2 thành viên
+    this.appGateway.emitToUsersAsync(
+      conversation.participantIds,
+      "chat:message_unpinned",
+      {
+        conversationId,
+        messageId,
+        pinnedMessages: detailedPinnedList,
+      },
+    );
 
     return {
       success: true,

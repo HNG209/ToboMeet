@@ -2,7 +2,7 @@ import "../global.css";
 import "../lib/i18n";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Slot,
+  Stack,
   useRouter,
   useSegments,
   useRootNavigationState,
@@ -98,8 +98,14 @@ export default function RootLayout() {
     const isResetPasswordFlow = segments.includes("forgot-password");
 
     if (session && (inAuthGroup || isAuthCallback) && !isResetPasswordFlow) {
+      if (router.canDismiss()) {
+        router.dismissAll();
+      }
       router.replace("/dashboard");
     } else if (!session && !inAuthGroup && !isAuthCallback) {
+      if (router.canDismiss()) {
+        router.dismissAll();
+      }
       router.replace("/(auth)/login");
     }
 
@@ -136,7 +142,7 @@ export default function RootLayout() {
           {showGlobalLanguageSwitcher && <LanguageSwitcher />}
           <EventProvider userId={currentUserId}>
             <GlobalSocketListeners />
-            <Slot />
+            <Stack screenOptions={{ headerShown: false }} />
           </EventProvider>
           <Toast />
         </StoreProvider>

@@ -17,6 +17,23 @@ export const directChatApi = baseApi.injectEndpoints({
         url: "/direct-chat/conversations",
         method: "GET",
       }),
+      keepUnusedDataFor: Infinity,
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data } = await queryFulfilled;
+          data.forEach((conv) => {
+            if (conv?.id) {
+              dispatch(
+                directChatApi.util.upsertQueryData(
+                  "getConversationById",
+                  conv.id,
+                  conv,
+                ),
+              );
+            }
+          });
+        } catch {}
+      },
       providesTags: (result) =>
         result
           ? [
@@ -34,6 +51,7 @@ export const directChatApi = baseApi.injectEndpoints({
         url: `/direct-chat/conversations/${id}`,
         method: "GET",
       }),
+      keepUnusedDataFor: Infinity,
       providesTags: (_result, _error, id) => [
         { type: "DirectConversation", id },
       ],
@@ -62,7 +80,33 @@ export const directChatApi = baseApi.injectEndpoints({
         method: "POST",
         data,
       }),
-      invalidatesTags: [{ type: "DirectConversation", id: "LIST" }],
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data: conv } = await queryFulfilled;
+          if (!conv?.id) return;
+          dispatch(
+            directChatApi.util.upsertQueryData(
+              "getConversationById",
+              conv.id,
+              conv,
+            ),
+          );
+          dispatch(
+            directChatApi.util.updateQueryData(
+              "getConversations",
+              undefined,
+              (draft) => {
+                const idx = draft.findIndex((c) => c.id === conv.id);
+                if (idx !== -1) {
+                  draft[idx] = { ...draft[idx], ...conv };
+                } else {
+                  draft.unshift(conv);
+                }
+              },
+            ),
+          );
+        } catch {}
+      },
     }),
 
     sendMessage: builder.mutation<DirectMessageResponse, SendMessagePayload>({
@@ -132,10 +176,33 @@ export const directChatApi = baseApi.injectEndpoints({
         url: `/direct-chat/conversations/${conversationId}/read`,
         method: "PUT",
       }),
-      invalidatesTags: (_result, _error, conversationId) => [
-        { type: "DirectConversation", id: "LIST" },
-        { type: "DirectConversation", id: conversationId },
-      ],
+      async onQueryStarted(conversationId, { dispatch, queryFulfilled }) {
+        const patchList = dispatch(
+          directChatApi.util.updateQueryData(
+            "getConversations",
+            undefined,
+            (draft) => {
+              const conv = draft.find((c) => c.id === conversationId);
+              if (conv) conv.unreadCount = 0;
+            },
+          ),
+        );
+        const patchSingle = dispatch(
+          directChatApi.util.updateQueryData(
+            "getConversationById",
+            conversationId,
+            (draft) => {
+              if (draft) draft.unreadCount = 0;
+            },
+          ),
+        );
+        try {
+          await queryFulfilled;
+        } catch {
+          patchList.undo();
+          patchSingle.undo();
+        }
+      },
     }),
 
     reactMessage: builder.mutation<
@@ -173,7 +240,6 @@ export const directChatApi = baseApi.injectEndpoints({
         url: `/direct-chat/messages/${messageId}`,
         method: "DELETE",
       }),
-      invalidatesTags: [{ type: "DirectConversation", id: "LIST" }],
     }),
 
     getChatUploadUrl: builder.mutation<UploadUrlResponse, GetUploadUrlPayload>({
@@ -208,7 +274,6 @@ export const directChatApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { conversationId }) => [
         { type: "DirectMessage", id: `PINS_${conversationId}` },
-        { type: "DirectConversation", id: "LIST" },
       ],
     }),
 
@@ -226,7 +291,6 @@ export const directChatApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (_result, _error, { conversationId }) => [
         { type: "DirectMessage", id: `PINS_${conversationId}` },
-        { type: "DirectConversation", id: "LIST" },
       ],
     }),
   }),

@@ -8,6 +8,7 @@ export const roomsApi = baseApi.injectEndpoints({
         url: "/rooms/my",
         method: "GET",
       }),
+      keepUnusedDataFor: Infinity,
       providesTags: ["Room"],
       async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
         try {
@@ -52,7 +53,7 @@ export const roomsApi = baseApi.injectEndpoints({
         url: `/rooms/${id}`,
         method: "GET",
       }),
-      keepUnusedDataFor: 300,
+      keepUnusedDataFor: Infinity,
       providesTags: (_result, _error, id) => [{ type: "Room", id }],
     }),
 

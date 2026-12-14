@@ -10,6 +10,7 @@ import { AppDispatch, RootState } from "@/lib/redux/store";
 import {
   DirectConversationResponse,
   DirectMessageResponse,
+  PinnedMessageDetail,
 } from "@/types/chat";
 
 interface ConversationUpdatedPayload {
@@ -25,12 +26,42 @@ interface ReadUpdatedPayload {
   readerId: string;
 }
 
+interface ReactionUpdatedPayload {
+  conversationId?: string;
+  messageId: string;
+  reactions: any[];
+}
+
+interface MessageDeletedPayload {
+  conversationId: string;
+  messageId: string;
+  deletedAt?: string;
+  wasPinned?: boolean;
+  pinnedMessages?: PinnedMessageDetail[];
+  lastMessagePreview?: string;
+}
+
+interface MessagePinnedPayload {
+  conversationId: string;
+  message: DirectMessageResponse;
+  pinnedMessages: PinnedMessageDetail[];
+}
+
+interface MessageUnpinnedPayload {
+  conversationId: string;
+  messageId: string;
+  pinnedMessages: PinnedMessageDetail[];
+}
+
 /**
- * Lắng nghe đồng bộ toàn cục (global socket) cho Direct Chat giữa các thiết bị:
+ * Lắng nghe đồng bộ toàn cục (global socket qua `user_${userId}`) cho Direct Chat:
  * - Tạo cuộc trò chuyện mới (chat:conversation_created)
  * - Tin nhắn mới / cập nhật preview cuộc trò chuyện (chat:conversation_updated)
  * - Đánh dấu đã đọc (chat:read_updated)
- * Hoạt động âm thầm (không hiện toast) bất kể người dùng đang đứng ở trang nào.
+ * - Thả cảm xúc (chat:reaction_updated)
+ * - Thu hồi tin nhắn (chat:message_deleted)
+ * - Ghim / Bỏ ghim tin nhắn (chat:message_pinned, chat:message_unpinned)
+ * Hoạt động kể cả khi người dùng không đứng trong đoạn chat đó; chỉ patch các cache đã từng fetch.
  */
 export function useDirectChatSyncSocket() {
   const socket = useSocket();
@@ -43,6 +74,28 @@ export function useDirectChatSyncSocket() {
     const getCurrentUserId = () => {
       const state = store.getState();
       return usersApi.endpoints.getMe.select()(state)?.data?.supabaseId;
+    };
+
+    const hasMessagesCache = (conversationId: string) => {
+      const entry = directChatApi.endpoints.getMessages.select({
+        conversationId,
+        limit: 30,
+      })(store.getState());
+      return entry?.status === "fulfilled" && Boolean(entry.data);
+    };
+
+    const hasPinnedMessagesCache = (conversationId: string) => {
+      const entry = directChatApi.endpoints.getPinnedMessages.select(
+        conversationId,
+      )(store.getState());
+      return entry?.status === "fulfilled" && Array.isArray(entry.data);
+    };
+
+    const hasMessageReactionsCache = (messageId: string) => {
+      const entry = directChatApi.endpoints.getMessageReactions.select(
+        messageId,
+      )(store.getState());
+      return entry?.status === "fulfilled";
     };
 
     const handleConversationCreated = (conv: DirectConversationResponse) => {
@@ -71,7 +124,7 @@ export function useDirectChatSyncSocket() {
       const isSelf = Boolean(currentUserId && data.senderId === currentUserId);
 
       // 1. Cập nhật tin nhắn mới vào cache getMessages (nếu đã từng fetch cuộc trò chuyện này)
-      if (data.message) {
+      if (data.message && hasMessagesCache(data.conversationId)) {
         const incomingMsg = data.message;
         dispatch(
           directChatApi.util.updateQueryData(
@@ -150,14 +203,194 @@ export function useDirectChatSyncSocket() {
       }
     };
 
+    const handleReactionUpdated = (data: ReactionUpdatedPayload) => {
+      if (!data?.messageId || !data?.conversationId) return;
+
+      if (hasMessagesCache(data.conversationId)) {
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getMessages",
+            { conversationId: data.conversationId, limit: 30 },
+            (draft) => {
+              const target = draft?.messages?.find(
+                (m) =>
+                  m.id === data.messageId ||
+                  (m as any)._id === data.messageId,
+              );
+              if (target) {
+                target.reactions = data.reactions;
+              }
+            },
+          ),
+        );
+      }
+
+      if (hasMessageReactionsCache(data.messageId)) {
+        dispatch(
+          directChatApi.util.invalidateTags([
+            { type: "DirectMessage", id: `REACTIONS_${data.messageId}` },
+          ]),
+        );
+      }
+    };
+
+    const handleMessageDeleted = (data: MessageDeletedPayload) => {
+      if (!data?.conversationId || !data?.messageId) return;
+
+      if (hasMessagesCache(data.conversationId)) {
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getMessages",
+            { conversationId: data.conversationId, limit: 30 },
+            (draft) => {
+              const target = draft?.messages?.find(
+                (m) =>
+                  m.id === data.messageId ||
+                  (m as any)._id === data.messageId,
+              );
+              if (target) {
+                target.deletedAt = data.deletedAt || new Date().toISOString();
+                target.content = "Tin nhắn đã bị thu hồi";
+                target.attachments = [];
+                target.isPinned = false;
+              }
+            },
+          ),
+        );
+      }
+
+      if (
+        data.wasPinned &&
+        Array.isArray(data.pinnedMessages) &&
+        hasPinnedMessagesCache(data.conversationId)
+      ) {
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getPinnedMessages",
+            data.conversationId,
+            () => data.pinnedMessages!,
+          ),
+        );
+      }
+
+      if (data.lastMessagePreview) {
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getConversations",
+            undefined,
+            (draft) => {
+              const conv = draft.find((c) => c.id === data.conversationId);
+              if (conv) {
+                conv.lastMessagePreview = data.lastMessagePreview!;
+              }
+            },
+          ),
+        );
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getConversationById",
+            data.conversationId,
+            (draft) => {
+              if (draft) {
+                draft.lastMessagePreview = data.lastMessagePreview!;
+              }
+            },
+          ),
+        );
+      }
+    };
+
+    const handleMessagePinned = (data: MessagePinnedPayload) => {
+      if (!data?.conversationId || !data?.message) return;
+
+      if (hasMessagesCache(data.conversationId)) {
+        const pinnedId = data.message.id || (data.message as any)._id;
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getMessages",
+            { conversationId: data.conversationId, limit: 30 },
+            (draft) => {
+              const target = draft?.messages?.find(
+                (m) => m.id === pinnedId || (m as any)._id === pinnedId,
+              );
+              if (target) {
+                target.isPinned = true;
+                target.pinnedBy = data.message.pinnedBy;
+                target.pinnedAt = data.message.pinnedAt;
+              }
+            },
+          ),
+        );
+      }
+
+      if (
+        Array.isArray(data.pinnedMessages) &&
+        hasPinnedMessagesCache(data.conversationId)
+      ) {
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getPinnedMessages",
+            data.conversationId,
+            () => data.pinnedMessages,
+          ),
+        );
+      }
+    };
+
+    const handleMessageUnpinned = (data: MessageUnpinnedPayload) => {
+      if (!data?.conversationId || !data?.messageId) return;
+
+      if (hasMessagesCache(data.conversationId)) {
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getMessages",
+            { conversationId: data.conversationId, limit: 30 },
+            (draft) => {
+              const target = draft?.messages?.find(
+                (m) =>
+                  m.id === data.messageId ||
+                  (m as any)._id === data.messageId,
+              );
+              if (target) {
+                target.isPinned = false;
+                target.pinnedBy = undefined;
+                target.pinnedAt = undefined;
+              }
+            },
+          ),
+        );
+      }
+
+      if (
+        Array.isArray(data.pinnedMessages) &&
+        hasPinnedMessagesCache(data.conversationId)
+      ) {
+        dispatch(
+          directChatApi.util.updateQueryData(
+            "getPinnedMessages",
+            data.conversationId,
+            () => data.pinnedMessages,
+          ),
+        );
+      }
+    };
+
     socket.on("chat:conversation_created", handleConversationCreated);
     socket.on("chat:conversation_updated", handleConversationUpdated);
     socket.on("chat:read_updated", handleReadUpdated);
+    socket.on("chat:reaction_updated", handleReactionUpdated);
+    socket.on("chat:message_deleted", handleMessageDeleted);
+    socket.on("chat:message_pinned", handleMessagePinned);
+    socket.on("chat:message_unpinned", handleMessageUnpinned);
 
     return () => {
       socket.off("chat:conversation_created", handleConversationCreated);
       socket.off("chat:conversation_updated", handleConversationUpdated);
       socket.off("chat:read_updated", handleReadUpdated);
+      socket.off("chat:reaction_updated", handleReactionUpdated);
+      socket.off("chat:message_deleted", handleMessageDeleted);
+      socket.off("chat:message_pinned", handleMessagePinned);
+      socket.off("chat:message_unpinned", handleMessageUnpinned);
     };
   }, [socket, dispatch, store]);
 }

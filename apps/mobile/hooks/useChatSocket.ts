@@ -141,34 +141,17 @@ export function useChatSocket({
       }
     };
 
+    // Cache RTK Query đã được đồng bộ toàn cục tại useDirectChatSyncSocket (kể cả khi không mở đoạn chat).
+    // Hook này chỉ phản hồi UI local cho đúng cuộc trò chuyện đang mở.
     const handleReactionUpdated = (data: {
+      conversationId?: string;
       messageId: string;
       reactions: any[];
     }) => {
-      console.log("[MobileChatSocket] Received chat:reaction_updated:", data);
-      onReactionUpdatedRef.current?.(data);
-      const activeConvId = conversationIdRef.current;
-      if (activeConvId) {
-        dispatchRef.current(
-          directChatApi.util.updateQueryData(
-            "getMessages",
-            { conversationId: activeConvId, limit: 30 },
-            (draft) => {
-              const target = draft?.messages?.find(
-                (m) => m.id === data.messageId || (m as any)._id === data.messageId,
-              );
-              if (target) {
-                target.reactions = data.reactions;
-              }
-            },
-          ) as any,
-        );
+      if (data.conversationId && data.conversationId !== conversationIdRef.current) {
+        return;
       }
-      dispatchRef.current(
-        directChatApi.util.invalidateTags([
-          { type: "DirectMessage", id: `REACTIONS_${data.messageId}` },
-        ])
-      );
+      onReactionUpdatedRef.current?.(data);
     };
 
     const handleMessageDeleted = (data: {
@@ -177,27 +160,9 @@ export function useChatSocket({
       wasPinned?: boolean;
       pinnedMessages?: PinnedMessageDetail[];
     }) => {
-      console.log("[MobileChatSocket] Received chat:message_deleted:", data);
       if (data.conversationId === conversationIdRef.current) {
         onMessageDeletedRef.current?.(data);
       }
-      dispatchRef.current(
-        directChatApi.util.updateQueryData(
-          "getMessages",
-          { conversationId: data.conversationId, limit: 30 },
-          (draft) => {
-            const target = draft?.messages?.find(
-              (m) => m.id === data.messageId || (m as any)._id === data.messageId,
-            );
-            if (target) {
-              target.deletedAt = new Date().toISOString();
-              target.content = "";
-              target.attachments = [];
-              target.isPinned = false;
-            }
-          },
-        ) as any,
-      );
     };
 
     const handleMessagePinned = (data: {
@@ -205,32 +170,9 @@ export function useChatSocket({
       message: DirectMessageResponse;
       pinnedMessages: PinnedMessageDetail[];
     }) => {
-      console.log("[MobileChatSocket] Received chat:message_pinned:", data);
       if (data.conversationId === conversationIdRef.current) {
         onMessagePinnedRef.current?.(data);
       }
-      dispatchRef.current(
-        directChatApi.util.updateQueryData(
-          "getMessages",
-          { conversationId: data.conversationId, limit: 30 },
-          (draft) => {
-            const target = draft?.messages?.find(
-              (m) => m.id === data.message.id || (m as any)._id === data.message.id,
-            );
-            if (target) {
-              target.isPinned = true;
-              target.pinnedBy = data.message.pinnedBy;
-              target.pinnedAt = data.message.pinnedAt;
-            }
-          },
-        ) as any,
-      );
-      dispatchRef.current(
-        directChatApi.util.invalidateTags([
-          { type: "DirectMessage", id: `PINS_${data.conversationId}` },
-          { type: "DirectConversation", id: "LIST" },
-        ])
-      );
     };
 
     const handleMessageUnpinned = (data: {
@@ -238,32 +180,9 @@ export function useChatSocket({
       messageId: string;
       pinnedMessages: PinnedMessageDetail[];
     }) => {
-      console.log("[MobileChatSocket] Received chat:message_unpinned:", data);
       if (data.conversationId === conversationIdRef.current) {
         onMessageUnpinnedRef.current?.(data);
       }
-      dispatchRef.current(
-        directChatApi.util.updateQueryData(
-          "getMessages",
-          { conversationId: data.conversationId, limit: 30 },
-          (draft) => {
-            const target = draft?.messages?.find(
-              (m) => m.id === data.messageId || (m as any)._id === data.messageId,
-            );
-            if (target) {
-              target.isPinned = false;
-              target.pinnedBy = undefined;
-              target.pinnedAt = undefined;
-            }
-          },
-        ) as any,
-      );
-      dispatchRef.current(
-        directChatApi.util.invalidateTags([
-          { type: "DirectMessage", id: `PINS_${data.conversationId}` },
-          { type: "DirectConversation", id: "LIST" },
-        ])
-      );
     };
 
     const handleTyping = (data: {
