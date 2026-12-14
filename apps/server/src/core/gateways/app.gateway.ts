@@ -162,9 +162,11 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect {
     userIds: string[],
     event: string,
     payloadOrFactory: any | ((userId: string) => any),
+    extraRooms: string[] = [],
   ): void {
     const uniqueUserIds = Array.from(new Set(userIds.filter(Boolean)));
-    if (uniqueUserIds.length === 0) return;
+    const uniqueExtraRooms = Array.from(new Set(extraRooms.filter(Boolean)));
+    if (uniqueUserIds.length === 0 && uniqueExtraRooms.length === 0) return;
 
     setImmediate(() => {
       try {
@@ -174,8 +176,11 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect {
             this.server.to(`user_${uid}`).emit(event, payloadOrFactory(uid));
           }
         } else {
-          const userRooms = uniqueUserIds.map((uid) => `user_${uid}`);
-          this.server.to(userRooms).emit(event, payloadOrFactory);
+          const targetRooms = [
+            ...uniqueUserIds.map((uid) => `user_${uid}`),
+            ...uniqueExtraRooms,
+          ];
+          this.server.to(targetRooms).emit(event, payloadOrFactory);
         }
       } catch (err) {
         console.error(

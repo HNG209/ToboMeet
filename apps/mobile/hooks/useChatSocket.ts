@@ -12,8 +12,10 @@ interface UseChatSocketProps {
   onMessageDeleted?: (data: {
     messageId: string;
     conversationId: string;
+    deletedAt?: string;
     wasPinned?: boolean;
     pinnedMessages?: PinnedMessageDetail[];
+    isLastMessageDeleted?: boolean;
   }) => void;
   onMessagePinned?: (data: {
     conversationId: string;
@@ -157,8 +159,10 @@ export function useChatSocket({
     const handleMessageDeleted = (data: {
       messageId: string;
       conversationId: string;
+      deletedAt?: string;
       wasPinned?: boolean;
       pinnedMessages?: PinnedMessageDetail[];
+      isLastMessageDeleted?: boolean;
     }) => {
       if (data.conversationId === conversationIdRef.current) {
         onMessageDeletedRef.current?.(data);

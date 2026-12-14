@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
   directChatApi,
   useGetConversationsQuery,
@@ -81,30 +81,79 @@ export default function ChatLayout() {
   const [pinMessageMutation] = usePinMessageMutation();
   const [unpinMessageMutation] = useUnpinMessageMutation();
 
-  // Load messages for selected conversation
+  // Load messages for selected conversation (dùng currentData để không bao giờ nhận dữ liệu cũ từ hội thoại trước khi đổi selectedConvId)
   const {
-    data: initialMessagesData,
-    isLoading: isLoadingMessages,
+    currentData: initialMessagesData,
+    isLoading: isInitialLoadingMessages,
+    isFetching: isFetchingMessages,
   } = useGetMessagesQuery(
     { conversationId: selectedConvId!, limit: 30 },
     { skip: !selectedConvId },
   );
+  const isLoadingMessages =
+    isInitialLoadingMessages || (isFetchingMessages && !initialMessagesData);
 
   // Load pinned messages for selected conversation
-  const { data: initialPinnedData } = useGetPinnedMessagesQuery(
+  const { currentData: initialPinnedData } = useGetPinnedMessagesQuery(
     selectedConvId!,
     { skip: !selectedConvId },
   );
 
-  // Sync initial messages to local state
+  const syncedConvIdRef = useRef<string | null>(null);
+
+  // Sync initial messages to local state (giữ nguyên các trang tin cũ đã load thêm khi cache của cùng hội thoại được patch)
   useEffect(() => {
-    if (initialMessagesData) {
-      setLocalMessages(initialMessagesData.messages || []);
-      setHasMore(initialMessagesData.hasMore || false);
-    } else {
+    if (!selectedConvId) {
+      syncedConvIdRef.current = null;
       setLocalMessages([]);
       setHasMore(false);
+      return;
     }
+
+    if (!initialMessagesData) {
+      if (syncedConvIdRef.current !== selectedConvId) {
+        syncedConvIdRef.current = null;
+        setLocalMessages([]);
+        setHasMore(false);
+      }
+      return;
+    }
+
+    const incoming = initialMessagesData.messages || [];
+    if (syncedConvIdRef.current !== selectedConvId) {
+      syncedConvIdRef.current = selectedConvId;
+      setLocalMessages(incoming);
+      setHasMore(initialMessagesData.hasMore || false);
+      return;
+    }
+
+    setLocalMessages((prev) => {
+      const sameConvPrev = prev.filter(
+        (m) => !m.conversationId || m.conversationId === selectedConvId,
+      );
+      if (sameConvPrev.length === 0) return incoming;
+      const incomingMap = new Map<string, DirectMessageResponse>();
+      incoming.forEach((m) => {
+        const id = m.id || (m as any)._id;
+        if (id) incomingMap.set(id, m);
+      });
+
+      const merged = sameConvPrev.map((m) => {
+        const id = m.id || (m as any)._id;
+        if (id && incomingMap.has(id)) {
+          const updated = incomingMap.get(id)!;
+          incomingMap.delete(id);
+          return { ...m, ...updated };
+        }
+        return m;
+      });
+
+      if (incomingMap.size > 0) {
+        const extras = Array.from(incomingMap.values());
+        return [...merged, ...extras];
+      }
+      return merged;
+    });
   }, [initialMessagesData, selectedConvId]);
 
   // Sync initial pinned messages to local state
@@ -199,6 +248,7 @@ export default function ChatLayout() {
     (data: {
       messageId: string;
       conversationId: string;
+      deletedAt?: string;
       wasPinned?: boolean;
       pinnedMessages?: PinnedMessageDetail[];
     }) => {
@@ -207,8 +257,8 @@ export default function ChatLayout() {
           msg.id === data.messageId || msg._id === data.messageId
             ? {
                 ...msg,
-                deletedAt: new Date().toISOString(),
-                content: t("message_deleted"),
+                deletedAt: data.deletedAt || new Date().toISOString(),
+                content: "",
                 attachments: [],
                 isPinned: false,
               }
@@ -224,7 +274,7 @@ export default function ChatLayout() {
         );
       }
     },
-    [t],
+    [],
   );
 
   const handleSocketMessagePinned = useCallback(
@@ -462,14 +512,14 @@ export default function ChatLayout() {
 
   // Action: Delete/Recall message
   const handleDeleteMessage = async (messageId: string) => {
-    // Optimistic update trên máy người gửi
+    // Optimistic update trên máy người gửi (chỉ cập nhật trạng thái deletedAt, UI tự hiển thị theo i18n)
     setLocalMessages((prev) =>
       prev.map((msg) =>
         msg.id === messageId || msg._id === messageId
           ? {
               ...msg,
               deletedAt: new Date().toISOString(),
-              content: t("message_deleted"),
+              content: "",
               attachments: [],
             }
           : msg,
@@ -630,6 +680,14 @@ export default function ChatLayout() {
     });
   }, []);
 
+  // Chặn tuyệt đối tin nhắn của hội thoại trước lọt sang frame đầu khi chuyển hội thoại
+  const visibleMessages = useMemo(() => {
+    if (!selectedConvId) return [];
+    return localMessages.filter(
+      (m) => !m.conversationId || String(m.conversationId) === selectedConvId,
+    );
+  }, [localMessages, selectedConvId]);
+
   return (
     <div className="h-full w-full flex overflow-hidden bg-white">
       {/* ── Column 1: Conversations List ── */}
@@ -658,7 +716,7 @@ export default function ChatLayout() {
           <MessageThread
             conversation={activeConversation}
             currentUserId={currentUserId}
-            messages={localMessages}
+            messages={visibleMessages}
             pinnedMessages={localPinnedMessages}
             highlightedMessageId={highlightedMessageId}
             pinningMessageId={pinningMessageId}
@@ -688,7 +746,7 @@ export default function ChatLayout() {
       {activeConversation && showDetails && (
         <ConversationDetailsDrawer
           conversation={activeConversation}
-          messages={localMessages}
+          messages={visibleMessages}
           isOpen={showDetails}
           onClose={() => setShowDetails(false)}
         />

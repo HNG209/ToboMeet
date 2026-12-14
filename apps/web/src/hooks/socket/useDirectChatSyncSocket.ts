@@ -16,6 +16,7 @@ import {
 interface ConversationUpdatedPayload {
   conversationId: string;
   previewText: string;
+  isLastMessageDeleted?: boolean;
   lastMessageAt?: string;
   senderId?: string;
   message?: DirectMessageResponse;
@@ -38,7 +39,7 @@ interface MessageDeletedPayload {
   deletedAt?: string;
   wasPinned?: boolean;
   pinnedMessages?: PinnedMessageDetail[];
-  lastMessagePreview?: string;
+  isLastMessageDeleted?: boolean;
 }
 
 interface MessagePinnedPayload {
@@ -157,6 +158,7 @@ export function useDirectChatSyncSocket() {
             if (index !== -1) {
               foundInCache = true;
               draft[index].lastMessagePreview = data.previewText;
+              draft[index].isLastMessageDeleted = Boolean(data.isLastMessageDeleted);
               draft[index].lastMessageAt =
                 data.lastMessageAt || new Date().toISOString();
               if (!isSelf) {
@@ -164,6 +166,24 @@ export function useDirectChatSyncSocket() {
               }
               const [conv] = draft.splice(index, 1);
               draft.unshift(conv);
+            }
+          },
+        ),
+      );
+
+      dispatch(
+        directChatApi.util.updateQueryData(
+          "getConversationById",
+          data.conversationId,
+          (draft) => {
+            if (draft) {
+              draft.lastMessagePreview = data.previewText;
+              draft.isLastMessageDeleted = Boolean(data.isLastMessageDeleted);
+              draft.lastMessageAt =
+                data.lastMessageAt || new Date().toISOString();
+              if (!isSelf) {
+                draft.unreadCount = (draft.unreadCount || 0) + 1;
+              }
             }
           },
         ),
@@ -250,7 +270,7 @@ export function useDirectChatSyncSocket() {
               );
               if (target) {
                 target.deletedAt = data.deletedAt || new Date().toISOString();
-                target.content = "Tin nhắn đã bị thu hồi";
+                target.content = "";
                 target.attachments = [];
                 target.isPinned = false;
               }
@@ -273,7 +293,7 @@ export function useDirectChatSyncSocket() {
         );
       }
 
-      if (data.lastMessagePreview) {
+      if (data.isLastMessageDeleted) {
         dispatch(
           directChatApi.util.updateQueryData(
             "getConversations",
@@ -281,7 +301,8 @@ export function useDirectChatSyncSocket() {
             (draft) => {
               const conv = draft.find((c) => c.id === data.conversationId);
               if (conv) {
-                conv.lastMessagePreview = data.lastMessagePreview!;
+                conv.lastMessagePreview = "";
+                conv.isLastMessageDeleted = true;
               }
             },
           ),
@@ -292,7 +313,8 @@ export function useDirectChatSyncSocket() {
             data.conversationId,
             (draft) => {
               if (draft) {
-                draft.lastMessagePreview = data.lastMessagePreview!;
+                draft.lastMessagePreview = "";
+                draft.isLastMessageDeleted = true;
               }
             },
           ),

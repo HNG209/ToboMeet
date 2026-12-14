@@ -137,6 +137,8 @@ export default function MessageThread({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomAnchorRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
+  const hasInitialScrolledRef = useRef(false);
+  const lastMessageIdRef = useRef<string | null>(null);
 
   // Deduplicate messages by ID to prevent duplicate React keys if network/socket sends redundant frames
   const uniqueMessages = useMemo(() => {
@@ -167,21 +169,56 @@ export default function MessageThread({
     }
   }, []);
 
+  // Reset trạng thái cuộn ban đầu khi chuyển sang cuộc trò chuyện khác
   useEffect(() => {
-    scrollToBottom(false);
-  }, [conversation.id, scrollToBottom]);
+    hasInitialScrolledRef.current = false;
+    lastMessageIdRef.current = null;
+    isNearBottomRef.current = true;
+    setShowScrollBottom(false);
+  }, [conversation.id]);
 
+  // Cuộn xuống dưới chót ngay khi tin nhắn của cuộc trò chuyện load xong lần đầu,
+  // và chỉ tự cuộn mượt khi có tin nhắn MỚI ở cuối (không nhảy khi load thêm tin cũ ở đầu)
   useEffect(() => {
-    // Only smooth scroll if user is near bottom
-    const container = scrollContainerRef.current;
-    if (container) {
-      const isNearBottom =
-        container.scrollHeight - container.scrollTop - container.clientHeight < 200;
-      if (isNearBottom) {
-        scrollToBottom(true);
+    if (isLoadingMessages || uniqueMessages.length === 0) return;
+
+    const latestMsg = uniqueMessages[uniqueMessages.length - 1];
+    const latestId = latestMsg?.id || (latestMsg as any)?._id || null;
+
+    if (!hasInitialScrolledRef.current) {
+      hasInitialScrolledRef.current = true;
+      lastMessageIdRef.current = latestId;
+      isNearBottomRef.current = true;
+      setShowScrollBottom(false);
+
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        scrollToBottom(false);
+        raf2 = requestAnimationFrame(() => {
+          scrollToBottom(false);
+        });
+      });
+      const timer = setTimeout(() => {
+        if (isNearBottomRef.current) {
+          scrollToBottom(false);
+        }
+      }, 150);
+
+      return () => {
+        cancelAnimationFrame(raf1);
+        if (raf2) cancelAnimationFrame(raf2);
+        clearTimeout(timer);
+      };
+    }
+
+    if (latestId && latestId !== lastMessageIdRef.current) {
+      lastMessageIdRef.current = latestId;
+      const isSelfSent = Boolean(currentUserId && latestMsg?.senderId === currentUserId);
+      if (isNearBottomRef.current || isSelfSent) {
+        requestAnimationFrame(() => scrollToBottom(true));
       }
     }
-  }, [uniqueMessages.length, scrollToBottom]);
+  }, [conversation.id, isLoadingMessages, uniqueMessages, currentUserId, scrollToBottom]);
 
   // Track scroll position for infinite scroll & floating scroll button
   const handleScroll = () => {

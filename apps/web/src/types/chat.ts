@@ -25,6 +25,7 @@ export interface DirectConversationResponse {
   recipient: ChatParticipant;
   lastMessageAt: string | null;
   lastMessagePreview: string;
+  isLastMessageDeleted?: boolean;
   unreadCount: number;
   pinnedCount?: number;
   createdAt: string;

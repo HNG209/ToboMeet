@@ -158,16 +158,21 @@ export default function ConversationScreen() {
   const { data: conversation, isLoading: isLoadingConv } =
     useGetConversationByIdQuery(conversationId, { skip: !conversationId });
 
-  const { data: initialMessagesData, isLoading: isLoadingMessages } =
-    useGetMessagesQuery(
-      { conversationId, limit: 30 },
-      { skip: !conversationId }
-    );
+  const {
+    currentData: initialMessagesData,
+    isLoading: isInitialLoadingMessages,
+    isFetching: isFetchingMessages,
+  } = useGetMessagesQuery(
+    { conversationId, limit: 30 },
+    { skip: !conversationId }
+  );
+  const isLoadingMessages =
+    isInitialLoadingMessages || (isFetchingMessages && !initialMessagesData);
 
   const [fetchMoreMessages, { isFetching: isLoadingMore }] =
     useLazyGetMessagesQuery();
 
-  const { data: pinnedMessages = [] } = useGetPinnedMessagesQuery(
+  const { currentData: pinnedMessages = [] } = useGetPinnedMessagesQuery(
     conversationId,
     { skip: !conversationId }
   );
@@ -245,18 +250,64 @@ export default function ConversationScreen() {
 
   const flatListRef = useRef<FlatList | null>(null);
   const isNearBottomRef = useRef(true);
+  const syncedConvIdRef = useRef<string | null>(null);
 
-  // Sync initial messages + scroll to end khi load xong lần đầu
+  // Sync initial messages + chỉ scroll to end khi load xong lần đầu của hội thoại
   useEffect(() => {
-    if (initialMessagesData) {
-      setLocalMessages(initialMessagesData.messages || []);
+    if (!conversationId) {
+      syncedConvIdRef.current = null;
+      setLocalMessages([]);
+      setHasMore(false);
+      return;
+    }
+
+    if (!initialMessagesData) {
+      if (syncedConvIdRef.current !== conversationId) {
+        syncedConvIdRef.current = null;
+        setLocalMessages([]);
+        setHasMore(false);
+      }
+      return;
+    }
+
+    const incoming = initialMessagesData.messages || [];
+    if (syncedConvIdRef.current !== conversationId) {
+      syncedConvIdRef.current = conversationId;
+      setLocalMessages(incoming);
       setHasMore(initialMessagesData.hasMore || false);
-      // Scroll xuống cuối sau khi load xong
       setTimeout(() => {
         flatListRef.current?.scrollToEnd({ animated: false });
       }, 150);
+      return;
     }
-  }, [initialMessagesData]);
+
+    setLocalMessages((prev) => {
+      const sameConvPrev = prev.filter(
+        (m) => !m.conversationId || m.conversationId === conversationId,
+      );
+      if (sameConvPrev.length === 0) return incoming;
+      const incomingMap = new Map<string, DirectMessageResponse>();
+      incoming.forEach((m) => {
+        const id = m.id || (m as any)._id;
+        if (id) incomingMap.set(id, m);
+      });
+
+      const merged = sameConvPrev.map((m) => {
+        const id = m.id || (m as any)._id;
+        if (id && incomingMap.has(id)) {
+          const updated = incomingMap.get(id)!;
+          incomingMap.delete(id);
+          return { ...m, ...updated };
+        }
+        return m;
+      });
+
+      if (incomingMap.size > 0) {
+        return [...merged, ...Array.from(incomingMap.values())];
+      }
+      return merged;
+    });
+  }, [initialMessagesData, conversationId]);
 
   // Mark conversation as read on entry
   useEffect(() => {
@@ -328,14 +379,14 @@ export default function ConversationScreen() {
   );
 
   const handleSocketMessageDeleted = useCallback(
-    (data: { messageId: string; conversationId: string }) => {
+    (data: { messageId: string; conversationId: string; deletedAt?: string }) => {
       setLocalMessages((prev) =>
         prev.map((msg) =>
           msg.id === data.messageId || msg._id === data.messageId
             ? {
                 ...msg,
-                deletedAt: new Date().toISOString(),
-                content: t("chat.message_deleted", "Tin nhắn đã bị thu hồi"),
+                deletedAt: data.deletedAt || new Date().toISOString(),
+                content: "",
                 attachments: [],
                 isPinned: false,
               }
@@ -343,7 +394,7 @@ export default function ConversationScreen() {
         )
       );
     },
-    [t]
+    []
   );
 
   const { isRecipientTyping, emitTyping } = useChatSocket({
@@ -458,8 +509,18 @@ export default function ConversationScreen() {
 
   // Action: React
   const handleReact = async (messageId: string, emoji: string) => {
+    if (!messageId) return;
     try {
-      await reactMessage({ messageId, emoji }).unwrap();
+      const res = await reactMessage({ messageId, emoji }).unwrap();
+      if (res && Array.isArray(res.reactions)) {
+        setLocalMessages((prev) =>
+          prev.map((msg) =>
+            msg.id === messageId || (msg as any)._id === messageId
+              ? { ...msg, reactions: res.reactions }
+              : msg
+          )
+        );
+      }
     } catch (err) {
       console.error("[ConversationScreen] React error:", err);
     }

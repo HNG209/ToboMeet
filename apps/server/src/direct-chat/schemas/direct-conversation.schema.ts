@@ -29,6 +29,10 @@ export class DirectConversation {
   @Prop({ default: "" })
   lastMessagePreview: string;
 
+  // Trạng thái tin nhắn mới nhất đã bị thu hồi (client tự render text theo i18n, không lưu text cứng vào DB)
+  @Prop({ type: Boolean, default: false })
+  isLastMessageDeleted?: boolean;
+
   // Map userId -> số tin nhắn chưa đọc
   @Prop({ type: Map, of: Number, default: {} })
   unreadCounts: Map<string, number>;

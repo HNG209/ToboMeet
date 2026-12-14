@@ -1,6 +1,7 @@
 import React from "react";
-import { Modal, View, Text, TouchableOpacity } from "react-native";
+import { Modal, View, Text, TouchableOpacity, Pressable } from "react-native";
 import { Feather } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { DirectMessageResponse } from "../../types/chat";
 import { useTranslation } from "react-i18next";
 
@@ -28,23 +29,34 @@ export default function MobileMessageActionSheet({
   onDelete,
 }: MobileMessageActionSheetProps) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
 
   if (!message) return null;
 
+  const messageId = message.id || (message as any)._id;
   const isMe = currentUserId ? message.senderId === currentUserId : false;
   const isPinned = Boolean(message.isPinned);
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <TouchableOpacity
-        activeOpacity={1}
+    <Modal
+      visible={visible}
+      animationType="fade"
+      transparent
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <Pressable
         onPress={onClose}
         className="flex-1 justify-end bg-black/40"
       >
-        <TouchableOpacity
-          activeOpacity={1}
-          className="bg-white rounded-t-3xl p-5 pb-8 shadow-2xl"
+        <Pressable
+          onPress={(e) => e.stopPropagation()}
+          style={{ paddingBottom: Math.max(insets.bottom, 16) + 12 }}
+          className="bg-white rounded-t-3xl px-5 pt-4 shadow-2xl"
         >
+          {/* Handle bar */}
+          <View className="w-10 h-1 bg-slate-200 rounded-full self-center mb-3.5" />
+
           {/* Reaction Bar */}
           <View className="flex-row items-center justify-around bg-slate-50 p-2.5 rounded-2xl mb-4 border border-slate-100">
             {COMMON_EMOJIS.map((emoji) => (
@@ -52,7 +64,9 @@ export default function MobileMessageActionSheet({
                 key={emoji}
                 activeOpacity={0.6}
                 onPress={() => {
-                  onReact(message.id, emoji);
+                  if (messageId) {
+                    onReact(messageId, emoji);
+                  }
                   onClose();
                 }}
                 className="p-1.5"
@@ -104,7 +118,9 @@ export default function MobileMessageActionSheet({
               <TouchableOpacity
                 onPress={() => {
                   onClose();
-                  onDelete(message.id);
+                  if (messageId) {
+                    onDelete(messageId);
+                  }
                 }}
                 className="flex-row items-center py-3.5 px-3 rounded-xl active:bg-red-50"
               >
@@ -115,8 +131,8 @@ export default function MobileMessageActionSheet({
               </TouchableOpacity>
             )}
           </View>
-        </TouchableOpacity>
-      </TouchableOpacity>
+        </Pressable>
+      </Pressable>
     </Modal>
   );
 }

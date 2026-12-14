@@ -130,6 +130,7 @@ export const directChatApi = baseApi.injectEndpoints({
             const index = draft.findIndex((c) => c.id === conversationId);
             if (index !== -1) {
               draft[index].lastMessagePreview = preview;
+              draft[index].isLastMessageDeleted = false;
               draft[index].lastMessageAt = now;
               const [conv] = draft.splice(index, 1);
               draft.unshift(conv);
@@ -140,6 +141,7 @@ export const directChatApi = baseApi.injectEndpoints({
           directChatApi.util.updateQueryData("getConversationById", conversationId, (draft) => {
             if (draft) {
               draft.lastMessagePreview = preview;
+              draft.isLastMessageDeleted = false;
               draft.lastMessageAt = now;
             }
           }),

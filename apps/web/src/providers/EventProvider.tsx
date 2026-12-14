@@ -53,11 +53,67 @@ export function EventProvider({
 
   useEffect(() => {
     let activeUserId = initialUserId;
+    let isMounted = true;
 
     const joinUserRoom = (uid: string) => {
       socket.emit("join_user_room", uid);
       hasJoinedRef.current = true;
     };
+
+    // Đăng ký handler kết nối NGAY TỪ ĐẦU (không phụ thuộc initialUserId) để kể cả khi người dùng
+    // đăng nhập client-side sau khi mount thì khi socket kết nối vẫn luôn join_user_room đúng.
+    const handleConnect = () => {
+      if (activeUserId) {
+        joinUserRoom(activeUserId);
+      }
+    };
+
+    const handleDisconnect = () => {
+      hasJoinedRef.current = false;
+    };
+
+    // Lắng nghe sự kiện khi chính mình được thêm vào phòng mới
+    const handleUserRoomAdded = (data: any) => {
+      if (!data) return;
+      const state = store.getState();
+      const myRoomsEntry = roomsApi.endpoints.getMyRooms.select(undefined)(state);
+      // Chỉ cập nhật cache khi đã từng fetch danh sách phòng (không tạo cache mới nếu chưa fetch lần nào)
+      if (myRoomsEntry?.status === "fulfilled" && Array.isArray(myRoomsEntry.data)) {
+        if (data.room?._id) {
+          dispatch(
+            roomsApi.util.updateQueryData("getMyRooms", undefined, (draft) => {
+              const idx = draft.findIndex((r: any) => r._id === data.room._id);
+              if (idx !== -1) {
+                draft[idx] = data.room;
+              } else {
+                draft.unshift(data.room);
+              }
+            }),
+          );
+        } else {
+          dispatch(roomsApi.util.invalidateTags(["Room"]));
+        }
+      }
+      if (data.room?._id) {
+        const roomEntry = roomsApi.endpoints.getRoomById.select(data.room._id)(state);
+        if (roomEntry?.status === "fulfilled" && roomEntry.data) {
+          dispatch(
+            roomsApi.util.updateQueryData(
+              "getRoomById",
+              data.room._id,
+              () => data.room,
+            ),
+          );
+        }
+      }
+      toast.info(
+        `Bạn vừa được thêm vào phòng "${data.room?.name || "mới"}"`,
+      );
+    };
+
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("user_room_added", handleUserRoomAdded);
 
     const setupSocket = async () => {
       if (!activeUserId) {
@@ -70,21 +126,7 @@ export function EventProvider({
         } catch {}
       }
 
-      if (!activeUserId) return;
-
-      // Đăng ký handler TRƯỚC khi connect để tránh race condition
-      const handleConnect = () => {
-        if (activeUserId) {
-          joinUserRoom(activeUserId);
-        }
-      };
-
-      const handleDisconnect = () => {
-        hasJoinedRef.current = false;
-      };
-
-      socket.on("connect", handleConnect);
-      socket.on("disconnect", handleDisconnect);
+      if (!isMounted || !activeUserId) return;
 
       // Nếu socket đã connected → emit join ngay, không chờ event "connect"
       if (socket.connected) {
@@ -94,57 +136,9 @@ export function EventProvider({
       } else {
         socket.connect();
       }
-
-      // Lắng nghe sự kiện khi chính mình được thêm vào phòng mới
-      const handleUserRoomAdded = (data: any) => {
-        if (!data) return;
-        const state = store.getState();
-        const myRoomsEntry = roomsApi.endpoints.getMyRooms.select(undefined)(state);
-        // Chỉ cập nhật cache khi đã từng fetch danh sách phòng (không tạo cache mới nếu chưa fetch lần nào)
-        if (myRoomsEntry?.status === "fulfilled" && Array.isArray(myRoomsEntry.data)) {
-          if (data.room?._id) {
-            dispatch(
-              roomsApi.util.updateQueryData("getMyRooms", undefined, (draft) => {
-                const idx = draft.findIndex((r: any) => r._id === data.room._id);
-                if (idx !== -1) {
-                  draft[idx] = data.room;
-                } else {
-                  draft.unshift(data.room);
-                }
-              }),
-            );
-          } else {
-            dispatch(roomsApi.util.invalidateTags(["Room"]));
-          }
-        }
-        if (data.room?._id) {
-          const roomEntry = roomsApi.endpoints.getRoomById.select(data.room._id)(state);
-          if (roomEntry?.status === "fulfilled" && roomEntry.data) {
-            dispatch(
-              roomsApi.util.updateQueryData(
-                "getRoomById",
-                data.room._id,
-                () => data.room,
-              ),
-            );
-          }
-        }
-        toast.info(
-          `Bạn vừa được thêm vào phòng "${data.room?.name || "mới"}"`,
-        );
-      };
-
-      socket.on("user_room_added", handleUserRoomAdded);
-
-      return () => {
-        socket.off("connect", handleConnect);
-        socket.off("disconnect", handleDisconnect);
-        socket.off("user_room_added", handleUserRoomAdded);
-      };
     };
 
-    let cleanup: (() => void) | void;
-    setupSocket().then((fn) => { cleanup = fn; });
+    setupSocket();
 
     // Lắng nghe sự kiện Auth state change để tự động join room khi đăng nhập & dọn cache khi đổi tài khoản
     const supabase = createClient();
@@ -176,10 +170,13 @@ export function EventProvider({
     });
 
     return () => {
-      if (cleanup) cleanup();
+      isMounted = false;
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("user_room_added", handleUserRoomAdded);
       subscription.unsubscribe();
     };
-  }, [initialUserId, dispatch]);
+  }, [initialUserId, dispatch, socket, store]);
 
   return <EventContext.Provider value={{}}>{children}</EventContext.Provider>;
 }

@@ -348,6 +348,7 @@ export class DirectChatService {
       $set: {
         lastMessageAt: new Date(),
         lastMessagePreview: previewText,
+        isLastMessageDeleted: false,
       },
     };
 
@@ -406,25 +407,18 @@ export class DirectChatService {
         const conversationUpdatePayload = {
           conversationId,
           previewText,
+          isLastMessageDeleted: false,
           lastMessageAt: populatedMsg.createdAt,
           senderId: currentUserId,
           message: populatedMsg,
         };
 
-        // Đồng bộ sang tất cả thiết bị khác của chính người gửi (dù đang ở trang nào)
-        this.appGateway.server
-          .to(`user_${currentUserId}`)
-          .emit("chat:conversation_updated", conversationUpdatePayload);
-
-        // Đồng bộ sang tất cả thiết bị của người nhận
-        if (otherParticipantId) {
-          this.appGateway.server
-            .to(`user_${otherParticipantId}`)
-            .emit("chat:conversation_updated", conversationUpdatePayload);
-          console.log(
-            `[DirectChat] Emitted chat:conversation_updated to user_${otherParticipantId}`,
-          );
-        }
+        // Đồng bộ bất đồng bộ sang tất cả thiết bị của cả 2 người dùng qua user_${uid}
+        this.appGateway.emitToUsersAsync(
+          conversation.participantIds,
+          "chat:conversation_updated",
+          conversationUpdatePayload,
+        );
       } else {
         console.warn(
           "[DirectChat] appGateway.server is not initialized during sendMessage!",
@@ -534,8 +528,8 @@ export class DirectChatService {
     message.reactions = cleanReactions as any;
     await message.save();
 
-    // Phát bất đồng bộ tới toàn bộ thiết bị của cả 2 người dùng qua user_${uid}
-    // để cache & UI đồng bộ kể cả khi không ở trong phòng chat_${conversationId}
+    // Phát bất đồng bộ tới toàn bộ thiết bị của cả 2 người dùng qua user_${uid} và room chat_${conversationId}
+    // (Socket.IO tự khử trùng lặp khi client nằm ở cả 2 room)
     this.appGateway.emitToUsersAsync(
       conversation.participantIds,
       "chat:reaction_updated",
@@ -544,6 +538,7 @@ export class DirectChatService {
         messageId,
         reactions: cleanReactions,
       },
+      [`chat_${conversationId}`],
     );
 
     return { messageId, reactions: cleanReactions };
@@ -651,21 +646,24 @@ export class DirectChatService {
     }
 
     message.deletedAt = new Date();
-    message.content = "Tin nhắn đã bị thu hồi";
+    message.content = "";
     message.attachments = [];
     await message.save();
 
-    // Nếu tin nhắn bị thu hồi là tin nhắn mới nhất của cuộc trò chuyện -> cập nhật preview
-    let updatedPreview: string | undefined;
+    // Nếu tin nhắn bị thu hồi là tin nhắn mới nhất của cuộc trò chuyện -> chỉ cập nhật trạng thái (không lưu text cứng)
+    let isLastMessageDeleted = false;
     const latestMsg = await this.messageModel
       .findOne({ conversationId: message.conversationId })
-      .sort({ createdAt: -1 })
+      .sort({ _id: -1 })
       .select("_id")
       .lean();
     if (latestMsg && latestMsg._id.toString() === messageId) {
-      updatedPreview = "Tin nhắn đã bị thu hồi";
+      isLastMessageDeleted = true;
       await this.conversationModel.findByIdAndUpdate(conversationId, {
-        $set: { lastMessagePreview: updatedPreview },
+        $set: {
+          lastMessagePreview: "",
+          isLastMessageDeleted: true,
+        },
       });
     }
 
@@ -675,16 +673,26 @@ export class DirectChatService {
     }
 
     const participantIds = conversation?.participantIds || [currentUserId];
-    this.appGateway.emitToUsersAsync(participantIds, "chat:message_deleted", {
-      messageId,
-      conversationId,
-      deletedAt: message.deletedAt.toISOString(),
-      wasPinned,
-      pinnedMessages: updatedPinnedMessages,
-      ...(updatedPreview ? { lastMessagePreview: updatedPreview } : {}),
-    });
+    this.appGateway.emitToUsersAsync(
+      participantIds,
+      "chat:message_deleted",
+      {
+        messageId,
+        conversationId,
+        deletedAt: message.deletedAt.toISOString(),
+        wasPinned,
+        pinnedMessages: updatedPinnedMessages,
+        isLastMessageDeleted,
+      },
+      [`chat_${conversationId}`],
+    );
 
-    return { messageId, deletedAt: message.deletedAt, wasPinned };
+    return {
+      messageId,
+      deletedAt: message.deletedAt,
+      wasPinned,
+      isLastMessageDeleted,
+    };
   }
 
   /**
@@ -896,7 +904,7 @@ export class DirectChatService {
       avatarUrl: null,
     };
 
-    // 7. Emit Socket.io realtime event bất đồng bộ qua user_${uid} tới cả 2 thành viên
+    // 7. Emit Socket.io realtime event bất đồng bộ qua user_${uid} và chat_${conversationId}
     this.appGateway.emitToUsersAsync(
       conversation.participantIds,
       "chat:message_pinned",
@@ -905,6 +913,7 @@ export class DirectChatService {
         message: populatedMsg,
         pinnedMessages: detailedPinnedList,
       },
+      [`chat_${conversationId}`],
     );
 
     return {
@@ -952,7 +961,7 @@ export class DirectChatService {
     // 3. Lấy danh sách chi tiết các tin ghim còn lại
     const detailedPinnedList = await this.getPinnedMessagesDetail(conversationId);
 
-    // 4. Emit Socket.io realtime event bất đồng bộ qua user_${uid} tới cả 2 thành viên
+    // 4. Emit Socket.io realtime event bất đồng bộ qua user_${uid} và chat_${conversationId}
     this.appGateway.emitToUsersAsync(
       conversation.participantIds,
       "chat:message_unpinned",
@@ -961,6 +970,7 @@ export class DirectChatService {
         messageId,
         pinnedMessages: detailedPinnedList,
       },
+      [`chat_${conversationId}`],
     );
 
     return {
@@ -1061,6 +1071,7 @@ export class DirectChatService {
       recipient,
       lastMessageAt: conv.lastMessageAt,
       lastMessagePreview: conv.lastMessagePreview,
+      isLastMessageDeleted: Boolean(conv.isLastMessageDeleted),
       unreadCount,
       pinnedCount: conv.pinnedMessages?.length || 0,
       createdAt: conv.createdAt,

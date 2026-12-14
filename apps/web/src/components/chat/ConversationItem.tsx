@@ -48,12 +48,24 @@ export default function ConversationItem({
   onClick,
 }: ConversationItemProps) {
   const t = useTranslations("direct_chat");
-  const { recipient, lastMessagePreview, lastMessageAt, unreadCount } =
-    conversation;
+  const {
+    recipient,
+    lastMessagePreview,
+    isLastMessageDeleted,
+    lastMessageAt,
+    unreadCount,
+  } = conversation;
+
+  const isRecalledPreview =
+    Boolean(isLastMessageDeleted) ||
+    lastMessagePreview === "Tin nhắn đã bị thu hồi";
 
   const timeFormatted = formatRelativeTime(lastMessageAt, t("yesterday"));
 
   const renderPreview = () => {
+    if (isRecalledPreview) {
+      return t("message_deleted");
+    }
     if (
       !lastMessagePreview ||
       lastMessagePreview === "Cuộc trò chuyện mới" ||
@@ -120,11 +132,13 @@ export default function ConversationItem({
         <div className="flex items-center justify-between gap-2">
           <p
             className={`text-xs truncate ${
-              isActive
-                ? "text-slate-600 font-medium"
-                : unreadCount > 0
-                  ? "font-semibold text-slate-800"
-                  : "text-slate-500"
+              isRecalledPreview
+                ? "italic text-slate-400"
+                : isActive
+                  ? "text-slate-600 font-medium"
+                  : unreadCount > 0
+                    ? "font-semibold text-slate-800"
+                    : "text-slate-500"
             }`}
           >
             {renderPreview()}

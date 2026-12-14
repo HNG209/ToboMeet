@@ -45,7 +45,16 @@ export default function MobileConversationItem({
   onPress,
 }: MobileConversationItemProps) {
   const { t } = useTranslation();
-  const { recipient, lastMessagePreview, lastMessageAt, unreadCount } = conversation;
+  const {
+    recipient,
+    lastMessagePreview,
+    isLastMessageDeleted,
+    lastMessageAt,
+    unreadCount,
+  } = conversation;
+  const isRecalledPreview =
+    Boolean(isLastMessageDeleted) ||
+    lastMessagePreview === "Tin nhắn đã bị thu hồi";
   const timeFormatted = formatRelativeTime(lastMessageAt, t("chat.yesterday", "Hôm qua"));
   
   return (
@@ -89,12 +98,18 @@ export default function MobileConversationItem({
           <Text
             numberOfLines={1}
             className={`text-xs flex-1 mr-2 ${
-              unreadCount > 0 ? "font-semibold text-slate-800" : "text-slate-500"
+              isRecalledPreview
+                ? "italic text-slate-400"
+                : unreadCount > 0
+                  ? "font-semibold text-slate-800"
+                  : "text-slate-500"
             }`}
           >
-            {(!lastMessagePreview ||
-            lastMessagePreview === "Cuộc trò chuyện mới" ||
-            lastMessagePreview === "New conversation")
+            {isRecalledPreview
+              ? t("chat.message_deleted", "Tin nhắn đã bị thu hồi")
+              : !lastMessagePreview ||
+                lastMessagePreview === "Cuộc trò chuyện mới" ||
+                lastMessagePreview === "New conversation"
               ? t("chat.new_conversation", "Cuộc trò chuyện mới")
               : lastMessagePreview === "📷 [Hình ảnh]" || lastMessagePreview === "📷 [Photo]"
               ? `📷 ${t("chat.photo_snippet", "[Hình ảnh]")}`

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react";
-import { socket } from "@/lib/socket";
+import { useSocket } from "@/hooks/useSocket";
 import { useDispatch } from "react-redux";
 import { directChatApi } from "@/lib/redux/api/directChatApi";
 import { DirectMessageResponse, PinnedMessageDetail } from "@/types/chat";
@@ -13,8 +13,10 @@ interface UseChatSocketProps {
   onMessageDeleted?: (data: {
     messageId: string;
     conversationId: string;
+    deletedAt?: string;
     wasPinned?: boolean;
     pinnedMessages?: PinnedMessageDetail[];
+    isLastMessageDeleted?: boolean;
   }) => void;
   onMessagePinned?: (data: {
     conversationId: string;
@@ -37,6 +39,7 @@ export function useChatSocket({
   onMessagePinned,
   onMessageUnpinned,
 }: UseChatSocketProps) {
+  const socket = useSocket();
   const dispatch = useDispatch<AppDispatch>();
   const [isRecipientTyping, setIsRecipientTyping] = useState(false);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -54,7 +57,7 @@ export function useChatSocket({
 
   useEffect(() => {
     conversationIdRef.current = conversationId;
-  }, [conversationId]);
+  }, [conversationId, socket]);
 
   useEffect(() => {
     currentUserIdRef.current = currentUserId;
@@ -109,7 +112,7 @@ export function useChatSocket({
       setIsRecipientTyping(false);
       if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
     };
-  }, [conversationId]);
+  }, [conversationId, socket]);
 
   // ─── Đăng ký các sự kiện socket (chỉ đăng ký 1 lần) ───
   useEffect(() => {
@@ -178,8 +181,10 @@ export function useChatSocket({
     const handleMessageDeleted = (data: {
       messageId: string;
       conversationId: string;
+      deletedAt?: string;
       wasPinned?: boolean;
       pinnedMessages?: PinnedMessageDetail[];
+      isLastMessageDeleted?: boolean;
     }) => {
       if (data.conversationId === conversationIdRef.current) {
         onMessageDeletedRef.current?.(data);
@@ -221,7 +226,7 @@ export function useChatSocket({
       socket.off("chat:message_pinned", handleMessagePinned);
       socket.off("chat:message_unpinned", handleMessageUnpinned);
     };
-  }, []);
+  }, [socket]);
 
   // ─── Hàm phát tín hiệu đang gõ ───
   const emitTyping = useCallback(
@@ -242,7 +247,7 @@ export function useChatSocket({
         });
       }, 150);
     },
-    [],
+    [socket],
   );
 
   return {
