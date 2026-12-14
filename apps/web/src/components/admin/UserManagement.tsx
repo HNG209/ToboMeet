@@ -7,7 +7,7 @@ import {
   AdminUserResponse,
   useUpdateUserMutation,
 } from "@/lib/redux/api/adminApi";
-import { Search, UserPlus, Loader2, Check, ChevronLeft, ChevronRight, AlertTriangle } from "lucide-react";
+import { Search, UserPlus, Loader2, Check, ChevronLeft, ChevronRight, AlertTriangle, RefreshCw } from "lucide-react";
 import UserListTable from "./UserListTable";
 import UserDialog from "./UserDialog";
 import ResetPasswordDialog from "./ResetPasswordDialog";
@@ -77,14 +77,26 @@ export default function UserManagement() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-          {t("user_management")}
-        </h1>
-        <p className="text-sm text-slate-500 mt-1">
-          {t("user_management_desc")}
-        </p>
+      {/* Header (đồng bộ phong cách với System Overview + nút Refresh bên phải) */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-2">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+            {t("user_management")}
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            {t("user_management_desc")}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="self-start md:self-auto inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold rounded-xl transition-all shadow-sm disabled:opacity-50 cursor-pointer"
+        >
+          <RefreshCw className={`w-4 h-4 ${isFetching ? "animate-spin" : ""}`} />
+          <span>{t("refresh")}</span>
+        </button>
       </div>
 
       {/* Control Bar */}

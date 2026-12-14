@@ -25,10 +25,12 @@ function PieChart({
   data,
   emptyLabel,
   totalLabel,
+  formatTooltipCount,
 }: {
   data: { label: string; count: number; color: string }[];
   emptyLabel: string;
   totalLabel: string;
+  formatTooltipCount: (count: number) => string;
 }) {
   const [hoveredSlice, setHoveredSlice] = useState<{
     label: string;
@@ -54,32 +56,37 @@ function PieChart({
   const ir = 95; // inner radius for donut
 
   let startAngle = -Math.PI / 2;
-  const slices = data
-    .filter((d) => d.count > 0)
-    .map((d) => {
-      const angle = (d.count / total) * 2 * Math.PI;
-      const endAngle = startAngle + angle;
-      const x1 = cx + r * Math.cos(startAngle);
-      const y1 = cy + r * Math.sin(startAngle);
-      const x2 = cx + r * Math.cos(endAngle);
-      const y2 = cy + r * Math.sin(endAngle);
-      const ix1 = cx + ir * Math.cos(startAngle);
-      const iy1 = cy + ir * Math.sin(startAngle);
-      const ix2 = cx + ir * Math.cos(endAngle);
-      const iy2 = cy + ir * Math.sin(endAngle);
-      const large = angle > Math.PI ? 1 : 0;
+  const activeData = data.filter((d) => d.count > 0);
+  const slices = activeData.map((d) => {
+    const isFullCircle = activeData.length === 1 || d.count >= total;
+    const angle = (d.count / total) * 2 * Math.PI;
+    const endAngle = startAngle + angle;
+    const x1 = cx + r * Math.cos(startAngle);
+    const y1 = cy + r * Math.sin(startAngle);
+    const x2 = cx + r * Math.cos(endAngle);
+    const y2 = cy + r * Math.sin(endAngle);
+    const ix1 = cx + ir * Math.cos(startAngle);
+    const iy1 = cy + ir * Math.sin(startAngle);
+    const ix2 = cx + ir * Math.cos(endAngle);
+    const iy2 = cy + ir * Math.sin(endAngle);
+    const large = angle > Math.PI ? 1 : 0;
 
-      const path = [
-        `M ${x1} ${y1}`,
-        `A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`,
-        `L ${ix2} ${iy2}`,
-        `A ${ir} ${ir} 0 ${large} 0 ${ix1} ${iy1}`,
-        "Z",
-      ].join(" ");
+    const path = isFullCircle
+      ? ""
+      : [
+          `M ${x1} ${y1}`,
+          `A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`,
+          `L ${ix2} ${iy2}`,
+          `A ${ir} ${ir} 0 ${large} 0 ${ix1} ${iy1}`,
+          "Z",
+        ].join(" ");
 
-      startAngle = endAngle;
-      return { ...d, path };
-    });
+    startAngle = endAngle;
+    return { ...d, path, isFullCircle };
+  });
+
+  const ringRadius = (r + ir) / 2;
+  const ringStrokeWidth = r - ir;
 
   return (
     <div className="flex items-center gap-4 flex-wrap">
@@ -95,39 +102,74 @@ function PieChart({
       `}</style>
 
       <svg width={320} height={320} viewBox="0 0 320 320" className="shrink-0">
-        {slices.map((s, i) => (
-          <path
-            key={i}
-            d={s.path}
-            fill={s.color}
-            opacity={0.9}
-            stroke="white"
-            strokeWidth={2}
-            className="transition-all duration-150 hover:opacity-100 hover:scale-[1.02] origin-center cursor-pointer"
-            onMouseEnter={() => {
-              const percent = ((s.count / total) * 100).toFixed(1) + "%";
-              setHoveredSlice({
-                label: s.label,
-                count: s.count,
-                percent,
-                color: s.color,
-                x: 0,
-                y: 0,
-              });
-            }}
-            onMouseMove={(e) => {
-              setHoveredSlice((prev) => {
-                if (!prev) return null;
-                return {
-                  ...prev,
-                  x: e.clientX + 14,
-                  y: e.clientY + 14,
-                };
-              });
-            }}
-            onMouseLeave={() => setHoveredSlice(null)}
-          />
-        ))}
+        {slices.map((s, i) =>
+          s.isFullCircle ? (
+            <circle
+              key={i}
+              cx={cx}
+              cy={cy}
+              r={ringRadius}
+              fill="none"
+              stroke={s.color}
+              strokeWidth={ringStrokeWidth}
+              opacity={0.92}
+              className="transition-all duration-150 hover:opacity-100 cursor-pointer"
+              onMouseEnter={() => {
+                setHoveredSlice({
+                  label: s.label,
+                  count: s.count,
+                  percent: "100.0%",
+                  color: s.color,
+                  x: 0,
+                  y: 0,
+                });
+              }}
+              onMouseMove={(e) => {
+                setHoveredSlice((prev) => {
+                  if (!prev) return null;
+                  return {
+                    ...prev,
+                    x: e.clientX + 14,
+                    y: e.clientY + 14,
+                  };
+                });
+              }}
+              onMouseLeave={() => setHoveredSlice(null)}
+            />
+          ) : (
+            <path
+              key={i}
+              d={s.path}
+              fill={s.color}
+              opacity={0.9}
+              stroke="white"
+              strokeWidth={2}
+              className="transition-all duration-150 hover:opacity-100 hover:scale-[1.02] origin-center cursor-pointer"
+              onMouseEnter={() => {
+                const percent = ((s.count / total) * 100).toFixed(1) + "%";
+                setHoveredSlice({
+                  label: s.label,
+                  count: s.count,
+                  percent,
+                  color: s.color,
+                  x: 0,
+                  y: 0,
+                });
+              }}
+              onMouseMove={(e) => {
+                setHoveredSlice((prev) => {
+                  if (!prev) return null;
+                  return {
+                    ...prev,
+                    x: e.clientX + 14,
+                    y: e.clientY + 14,
+                  };
+                });
+              }}
+              onMouseLeave={() => setHoveredSlice(null)}
+            />
+          ),
+        )}
         <text x={cx} y={cy - 15} textAnchor="middle" fontSize={16} fill="#64748b" fontWeight="500">
           {totalLabel}
         </text>
@@ -164,7 +206,9 @@ function PieChart({
             />
             <span className="text-xs font-bold text-slate-800">{hoveredSlice.label}</span>
           </div>
-          <span className="text-[11px] font-semibold text-slate-500">{hoveredSlice.count} báo cáo</span>
+          <span className="text-[11px] font-semibold text-slate-500">
+            {formatTooltipCount(hoveredSlice.count)}
+          </span>
           <span className="text-[11px] font-bold text-brand-600">{hoveredSlice.percent}</span>
         </div>
       )}
@@ -213,6 +257,7 @@ export default function ReportStatusPieChart({ byStatus, byType }: Props) {
           data={typeData}
           emptyLabel={t("chart_empty", { fallback: "Chưa có dữ liệu" })}
           totalLabel={t("chart_total", { fallback: "Tổng" })}
+          formatTooltipCount={(count) => t("tooltip_reports_count", { count })}
         />
       </div>
     </div>

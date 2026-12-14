@@ -89,14 +89,21 @@ export class AdminReportsService {
     const startOfToday = new Date(now);
     startOfToday.setHours(0, 0, 0, 0);
 
+    // Thống kê tổng hợp từ CẢ 2 bảng: Report (người dùng) + RoomReport (phòng họp)
     const [
-      total,
-      pending,
-      investigating,
-      resolved,
-      rejected,
-      closed,
-      todayCount,
+      userTotal,
+      userPending,
+      userInvestigating,
+      userResolved,
+      userRejected,
+      userClosed,
+      userTodayCount,
+      roomTotal,
+      roomPending,
+      roomReviewing,
+      roomResolved,
+      roomRejected,
+      roomTodayCount,
     ] = await Promise.all([
       this.reportModel.countDocuments().exec(),
       this.reportModel.countDocuments({ status: "PENDING" }).exec(),
@@ -107,15 +114,45 @@ export class AdminReportsService {
       this.reportModel
         .countDocuments({ createdAt: { $gte: startOfToday } })
         .exec(),
+      this.roomReportModel.countDocuments().exec(),
+      this.roomReportModel.countDocuments({ status: "PENDING" }).exec(),
+      this.roomReportModel.countDocuments({ status: "REVIEWING" }).exec(),
+      this.roomReportModel.countDocuments({ status: "RESOLVED" }).exec(),
+      this.roomReportModel.countDocuments({ status: "REJECTED" }).exec(),
+      this.roomReportModel
+        .countDocuments({ createdAt: { $gte: startOfToday } })
+        .exec(),
     ]);
+
+    const total = userTotal + roomTotal;
+    const pending = userPending + roomPending;
+    const investigating = userInvestigating + roomReviewing;
+    const resolved = userResolved + roomResolved;
+    const rejected = userRejected + roomRejected;
+    const closed = userClosed;
+    const todayCount = userTodayCount + roomTodayCount;
 
     const chartData: { date: string; count: number }[] = [];
 
     const timezone = "+07:00";
 
+    const mergeBucketCounts = <T extends string | number>(
+      a: Array<{ _id: T; count: number }>,
+      b: Array<{ _id: T; count: number }>,
+    ) => {
+      const map = new Map<T, number>();
+      for (const row of a) {
+        map.set(row._id, (map.get(row._id) || 0) + row.count);
+      }
+      for (const row of b) {
+        map.set(row._id, (map.get(row._id) || 0) + row.count);
+      }
+      return map;
+    };
+
     if (range === "today") {
       // Group by hour for today (00h - 23h)
-      const hourlyData = await this.reportModel.aggregate([
+      const pipeline = [
         { $match: { createdAt: { $gte: startOfToday } } },
         {
           $group: {
@@ -125,14 +162,17 @@ export class AdminReportsService {
             count: { $sum: 1 },
           },
         },
+      ];
+      const [userHourly, roomHourly] = await Promise.all([
+        this.reportModel.aggregate<{ _id: number; count: number }>(pipeline),
+        this.roomReportModel.aggregate<{ _id: number; count: number }>(pipeline),
       ]);
+      const hourlyMap = mergeBucketCounts(userHourly, roomHourly);
 
-      // Fill hours 0 to 23
       for (let h = 0; h < 24; h++) {
-        const found = hourlyData.find((x) => x._id === h);
         chartData.push({
           date: `${String(h).padStart(2, "0")}h`,
-          count: found ? found.count : 0,
+          count: hourlyMap.get(h) || 0,
         });
       }
     } else if (range === "7d" || range === "30d") {
@@ -141,7 +181,7 @@ export class AdminReportsService {
       startDate.setDate(startDate.getDate() - (days - 1));
       startDate.setHours(0, 0, 0, 0);
 
-      const dailyData = await this.reportModel.aggregate([
+      const pipeline = [
         { $match: { createdAt: { $gte: startDate } } },
         {
           $group: {
@@ -151,7 +191,12 @@ export class AdminReportsService {
             count: { $sum: 1 },
           },
         },
+      ];
+      const [userDaily, roomDaily] = await Promise.all([
+        this.reportModel.aggregate<{ _id: string; count: number }>(pipeline),
+        this.roomReportModel.aggregate<{ _id: string; count: number }>(pipeline),
       ]);
+      const dailyMap = mergeBucketCounts(userDaily, roomDaily);
 
       for (let i = days - 1; i >= 0; i--) {
         const d = new Date();
@@ -159,52 +204,48 @@ export class AdminReportsService {
         const dayStr = String(d.getDate()).padStart(2, "0");
         const monthStr = String(d.getMonth() + 1).padStart(2, "0");
         const key = `${dayStr}/${monthStr}`;
-        const found = dailyData.find((x) => x._id === key);
-        chartData.push({ date: key, count: found ? found.count : 0 });
+        chartData.push({ date: key, count: dailyMap.get(key) || 0 });
       }
     } else if (range === "3m") {
       // Group by week (last 12 weeks)
       const twelveWeeksAgo = new Date();
-      twelveWeeksAgo.setDate(twelveWeeksAgo.getDate() - 84); // 12 weeks
+      twelveWeeksAgo.setDate(twelveWeeksAgo.getDate() - 84);
       twelveWeeksAgo.setHours(0, 0, 0, 0);
 
-      const weeklyData = await this.reportModel.aggregate([
+      const pipeline = [
         { $match: { createdAt: { $gte: twelveWeeksAgo } } },
         {
           $group: {
             _id: {
-              // Group by week of the year
               $week: { date: "$createdAt", timezone },
             },
             count: { $sum: 1 },
-            // Keep a sample date to format
-            sampleDate: { $first: "$createdAt" },
           },
         },
+      ];
+      const [userWeekly, roomWeekly] = await Promise.all([
+        this.reportModel.aggregate<{ _id: number; count: number }>(pipeline),
+        this.roomReportModel.aggregate<{ _id: number; count: number }>(pipeline),
       ]);
+      const weeklyMap = mergeBucketCounts(userWeekly, roomWeekly);
 
-      // Fill 12 weeks
       for (let i = 11; i >= 0; i--) {
         const targetDate = new Date();
         targetDate.setDate(targetDate.getDate() - i * 7);
-        // Find Monday of that week
         const day = targetDate.getDay();
         const diff = targetDate.getDate() - day + (day === 0 ? -6 : 1);
         const monday = new Date(targetDate.setDate(diff));
-        
+
         const dayStr = String(monday.getDate()).padStart(2, "0");
         const monthStr = String(monday.getMonth() + 1).padStart(2, "0");
         const label = `W${dayStr}/${monthStr}`;
 
-        // Get mongo week number
         const temp = new Date(monday);
-        // Simple approximation of week number
         const startOfYear = new Date(temp.getFullYear(), 0, 1);
         const pastDaysOfYear = (temp.getTime() - startOfYear.getTime()) / 86400000;
         const weekNum = Math.ceil((pastDaysOfYear + startOfYear.getDay() + 1) / 7) - 1;
 
-        const found = weeklyData.find((x) => x._id === weekNum);
-        chartData.push({ date: label, count: found ? found.count : 0 });
+        chartData.push({ date: label, count: weeklyMap.get(weekNum) || 0 });
       }
     } else if (range === "1y") {
       // Group by month (last 12 months)
@@ -213,7 +254,7 @@ export class AdminReportsService {
       oneYearAgo.setDate(1);
       oneYearAgo.setHours(0, 0, 0, 0);
 
-      const monthlyData = await this.reportModel.aggregate([
+      const pipeline = [
         { $match: { createdAt: { $gte: oneYearAgo } } },
         {
           $group: {
@@ -223,7 +264,12 @@ export class AdminReportsService {
             count: { $sum: 1 },
           },
         },
+      ];
+      const [userMonthly, roomMonthly] = await Promise.all([
+        this.reportModel.aggregate<{ _id: string; count: number }>(pipeline),
+        this.roomReportModel.aggregate<{ _id: string; count: number }>(pipeline),
       ]);
+      const monthlyMap = mergeBucketCounts(userMonthly, roomMonthly);
 
       for (let i = 11; i >= 0; i--) {
         const d = new Date();
@@ -231,8 +277,7 @@ export class AdminReportsService {
         const monthStr = String(d.getMonth() + 1).padStart(2, "0");
         const yearStr = d.getFullYear();
         const key = `${monthStr}/${yearStr}`;
-        const found = monthlyData.find((x) => x._id === key);
-        chartData.push({ date: key, count: found ? found.count : 0 });
+        chartData.push({ date: key, count: monthlyMap.get(key) || 0 });
       }
     }
 
@@ -245,16 +290,23 @@ export class AdminReportsService {
       { status: "CLOSED", count: closed, label: "Đã đóng" },
     ];
 
-    // By reason/type
-    const byType = await this.reportModel.aggregate([
+    // By reason/type (gộp cả Report người dùng và RoomReport phòng họp)
+    const reasonPipeline = [
       {
         $group: {
           _id: "$reason",
           count: { $sum: 1 },
         },
       },
-      { $sort: { count: -1 } },
+    ];
+    const [userByType, roomByType] = await Promise.all([
+      this.reportModel.aggregate<{ _id: string; count: number }>(reasonPipeline),
+      this.roomReportModel.aggregate<{ _id: string; count: number }>(reasonPipeline),
     ]);
+    const mergedTypeMap = mergeBucketCounts(userByType, roomByType);
+    const byType = Array.from(mergedTypeMap.entries())
+      .map(([type, count]) => ({ _id: type || "Khác", count }))
+      .sort((a, b) => b.count - a.count);
 
     let activitiesStartDate = startOfToday;
     if (range === "7d") {

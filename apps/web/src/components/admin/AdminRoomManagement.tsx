@@ -14,6 +14,7 @@ import {
   Calendar,
   X,
   ChevronDown,
+  RefreshCw,
 } from "lucide-react";
 import {
   useGetAdminRoomsQuery,
@@ -62,8 +63,17 @@ export default function AdminRoomManagement() {
   };
 
   // Queries
-  const { data: stats } = useGetAdminRoomStatsQuery();
-  const { data: listData, isLoading, refetch } = useGetAdminRoomsQuery({
+  const {
+    data: stats,
+    isFetching: isStatsFetching,
+    refetch: refetchStats,
+  } = useGetAdminRoomStatsQuery();
+  const {
+    data: listData,
+    isLoading,
+    isFetching: isRoomsFetching,
+    refetch,
+  } = useGetAdminRoomsQuery({
     q,
     status,
     timeRange,
@@ -74,6 +84,12 @@ export default function AdminRoomManagement() {
     sortBy,
     sortOrder,
   });
+
+  const isRefreshing = isStatsFetching || isRoomsFetching;
+  const handleRefresh = () => {
+    refetchStats();
+    refetch();
+  };
 
   const handleSort = (field: string) => {
     if (sortBy === field) {
@@ -103,11 +119,26 @@ export default function AdminRoomManagement() {
 
   return (
     <div className="space-y-6">
-      {/* Title */}
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-black text-slate-900 uppercase tracking-tight">
-          {t("rooms_management_title")}
-        </h1>
+      {/* Header (đồng bộ phong cách với System Overview + nút Refresh bên phải) */}
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-2">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+            {t("rooms_management_title")}
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            {t("rooms_management_desc")}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleRefresh}
+          disabled={isRefreshing}
+          className="self-start md:self-auto inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold rounded-xl transition-all shadow-sm disabled:opacity-50 cursor-pointer"
+        >
+          <RefreshCw className={`w-4 h-4 ${isRefreshing ? "animate-spin" : ""}`} />
+          <span>{t("refresh")}</span>
+        </button>
       </div>
 
       {/* Dashboard Stats */}

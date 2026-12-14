@@ -16,49 +16,43 @@ export default function ReportStatsCards({ stats }: Props) {
       key: "total",
       label: t("stats_total"),
       icon: Flag,
-      color: "from-brand-500 to-indigo-600",
-      iconBg: "bg-brand-500",
+      iconWrapper: "bg-brand-50 text-brand-600",
     },
     {
       key: "pending",
       label: t("stats_new"),
       icon: Clock,
-      color: "from-amber-400 to-orange-500",
-      iconBg: "bg-amber-400",
+      iconWrapper: "bg-amber-50 text-amber-500",
     },
     {
       key: "investigating",
       label: t("stats_investigating"),
       icon: Search,
-      color: "from-blue-400 to-blue-600",
-      iconBg: "bg-blue-500",
+      iconWrapper: "bg-blue-50 text-blue-600",
     },
     {
       key: "resolved",
       label: t("stats_resolved"),
       icon: CheckCircle,
-      color: "from-emerald-400 to-teal-500",
-      iconBg: "bg-emerald-500",
+      iconWrapper: "bg-emerald-50 text-emerald-600",
     },
     {
       key: "rejected",
       label: t("stats_rejected"),
       icon: XCircle,
-      color: "from-red-400 to-rose-600",
-      iconBg: "bg-red-500",
+      iconWrapper: "bg-red-50 text-red-500",
     },
     {
       key: "today",
       label: t("stats_today"),
       icon: CalendarDays,
-      color: "from-purple-400 to-violet-600",
-      iconBg: "bg-purple-500",
+      iconWrapper: "bg-purple-50 text-purple-600",
     },
   ] as const;
 
   return (
     <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-      {CARDS.map(({ key, label, icon: Icon, iconBg }) => {
+      {CARDS.map(({ key, label, icon: Icon, iconWrapper }) => {
         const value = stats[key as keyof AdminReportStats] as number;
         return (
           <div
@@ -67,9 +61,9 @@ export default function ReportStatsCards({ stats }: Props) {
           >
             <div className="flex items-center justify-between mb-3">
               <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center ${iconBg} bg-opacity-10`}
+                className={`w-9 h-9 rounded-xl flex items-center justify-center ${iconWrapper}`}
               >
-                <Icon className={`w-4.5 h-4.5`} style={{ color: iconBg.replace("bg-", "") }} />
+                <Icon className="w-4.5 h-4.5" />
               </div>
             </div>
             <p className="text-2xl font-black text-slate-900 tabular-nums">

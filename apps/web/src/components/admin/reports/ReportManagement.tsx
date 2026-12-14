@@ -1,6 +1,10 @@
 import { useState, useCallback } from "react";
-import { Flag, LayoutDashboard, List, Home } from "lucide-react";
-import { useGetAdminReportsQuery, useGetAdminRoomReportsQuery } from "@/lib/redux/api/adminApi";
+import { LayoutDashboard, List, Home, RefreshCw } from "lucide-react";
+import {
+  useGetAdminReportStatsQuery,
+  useGetAdminReportsQuery,
+  useGetAdminRoomReportsQuery,
+} from "@/lib/redux/api/adminApi";
 import { AdminReportListItem, AdminReportFilters } from "@/lib/redux/api/adminApi";
 import ReportDashboard from "./ReportDashboard";
 import ReportListTable from "./ReportListTable";
@@ -22,6 +26,7 @@ interface Props {
 export default function ReportManagement({ onNavigateToUsers }: Props) {
   const t = useTranslations("admin.reports");
   const [subTab, setSubTab] = useState<SubTab>("dashboard");
+  const [dashboardRange, setDashboardRange] = useState<string>("7d");
   const [page, setPage] = useState(1);
   const [roomPage, setRoomPage] = useState(1);
   const [search, setSearch] = useState("");
@@ -52,18 +57,58 @@ export default function ReportManagement({ onNavigateToUsers }: Props) {
     sortOrder,
   };
 
-  const { data, isLoading, isFetching } = useGetAdminReportsQuery(queryParams, {
+  const {
+    data: dashboardStats,
+    isLoading: isDashboardLoading,
+    isFetching: isDashboardFetching,
+    refetch: refetchDashboard,
+  } = useGetAdminReportStatsQuery(
+    { range: dashboardRange },
+    { skip: subTab !== "dashboard" },
+  );
+
+  const {
+    data,
+    isLoading,
+    isFetching,
+    refetch: refetchReports,
+  } = useGetAdminReportsQuery(queryParams, {
     skip: subTab !== "list",
   });
 
-  const { data: roomReportsData, isLoading: isRoomsLoading, isFetching: isRoomsFetching } = useGetAdminRoomReportsQuery({
-    page: roomPage,
-    limit: 10,
-    status: filters.status || undefined,
-    search: search || undefined,
-  }, {
-    skip: subTab !== "rooms",
-  });
+  const {
+    data: roomReportsData,
+    isLoading: isRoomsLoading,
+    isFetching: isRoomsFetching,
+    refetch: refetchRoomReports,
+  } = useGetAdminRoomReportsQuery(
+    {
+      page: roomPage,
+      limit: 10,
+      status: filters.status || undefined,
+      search: search || undefined,
+    },
+    {
+      skip: subTab !== "rooms",
+    },
+  );
+
+  const isCurrentTabFetching =
+    subTab === "dashboard"
+      ? isDashboardFetching
+      : subTab === "list"
+        ? isFetching
+        : isRoomsFetching;
+
+  const handleRefreshCurrentTab = () => {
+    if (subTab === "dashboard") {
+      refetchDashboard();
+    } else if (subTab === "list") {
+      refetchReports();
+    } else {
+      refetchRoomReports();
+    }
+  };
 
   const handleSort = (col: string) => {
     if (sortBy === col) {
@@ -89,79 +134,89 @@ export default function ReportManagement({ onNavigateToUsers }: Props) {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-brand-50 rounded-2xl text-brand-600">
-            <Flag className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">
-              {t("title", { fallback: "Quản lý báo cáo vi phạm" })}
-            </h1>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {t("subtitle", { fallback: "Xem xét các báo cáo vi phạm chính sách của người dùng và phòng họp trực tuyến." })}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {subTab === "list" && (
-            <ReportExportMenu filters={queryParams} />
-          )}
-        </div>
+      {/* Header (đồng bộ phong cách với System Overview, không dùng icon) */}
+      <div className="mb-2">
+        <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+          {t("title", { fallback: "Quản lý báo cáo" })}
+        </h1>
+        <p className="text-sm text-slate-500 mt-1">
+          {t("subtitle", { fallback: "Tiếp nhận, xem xét và xử lý báo cáo vi phạm" })}
+        </p>
       </div>
 
-      {/* Sub-tabs */}
-      <div className="flex items-center gap-1 bg-slate-100 rounded-xl p-1 w-fit">
-        <button
-          onClick={() => setSubTab("dashboard")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-            subTab === "dashboard"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-500 hover:text-slate-700"
-          }`}
-        >
-          <LayoutDashboard className="w-4 h-4" />
-          {t("tab_overview", { fallback: "Tổng quan" })}
-        </button>
-        <button
-          onClick={() => setSubTab("list")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-            subTab === "list"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-500 hover:text-slate-700"
-          }`}
-        >
-          <List className="w-4 h-4" />
-          {t("tab_user_reports", { fallback: "Báo cáo người dùng" })}
-          {data?.total ? (
-            <span className="ml-1 px-1.5 py-0.5 rounded-full bg-brand-100 text-brand-600 text-[11px] font-bold">
-              {data.total}
-            </span>
-          ) : null}
-        </button>
-        <button
-          onClick={() => setSubTab("rooms")}
-          className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-            subTab === "rooms"
-              ? "bg-white text-slate-900 shadow-sm"
-              : "text-slate-500 hover:text-slate-700"
-          }`}
-        >
-          <Home className="w-4 h-4" />
-          {t("tab_room_reports", { fallback: "Báo cáo phòng" })}
-          {roomReportsData?.total ? (
-            <span className="ml-1 px-1.5 py-0.5 rounded-full bg-red-100 text-red-600 text-[11px] font-bold">
-              {roomReportsData.total}
-            </span>
-          ) : null}
-        </button>
+      {/* Sub-tabs + Action buttons (Export Data cạnh Refresh, Refresh luôn ngoài cùng bên phải) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 bg-slate-100 rounded-xl p-1 w-fit">
+          <button
+            onClick={() => setSubTab("dashboard")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+              subTab === "dashboard"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <LayoutDashboard className="w-4 h-4" />
+            {t("tab_overview", { fallback: "Tổng quan" })}
+          </button>
+          <button
+            onClick={() => setSubTab("list")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+              subTab === "list"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <List className="w-4 h-4" />
+            {t("tab_user_reports", { fallback: "Báo cáo người dùng" })}
+            {data?.total ? (
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-brand-100 text-brand-600 text-[11px] font-bold">
+                {data.total}
+              </span>
+            ) : null}
+          </button>
+          <button
+            onClick={() => setSubTab("rooms")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all cursor-pointer ${
+              subTab === "rooms"
+                ? "bg-white text-slate-900 shadow-sm"
+                : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <Home className="w-4 h-4" />
+            {t("tab_room_reports", { fallback: "Báo cáo phòng" })}
+            {roomReportsData?.total ? (
+              <span className="ml-1 px-1.5 py-0.5 rounded-full bg-red-100 text-red-600 text-[11px] font-bold">
+                {roomReportsData.total}
+              </span>
+            ) : null}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {subTab === "list" && <ReportExportMenu filters={queryParams} />}
+          <button
+            type="button"
+            onClick={handleRefreshCurrentTab}
+            disabled={isCurrentTabFetching}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-semibold rounded-xl transition-all shadow-sm disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${isCurrentTabFetching ? "animate-spin" : ""}`}
+            />
+            <span>{t("btn_refresh", { fallback: "Làm mới" })}</span>
+          </button>
+        </div>
       </div>
 
       {/* Content */}
       {subTab === "dashboard" ? (
-        <ReportDashboard />
+        <ReportDashboard
+          stats={dashboardStats}
+          range={dashboardRange}
+          setRange={setDashboardRange}
+          isLoading={isDashboardLoading}
+          isFetching={isDashboardFetching}
+        />
       ) : subTab === "list" ? (
         <div className="space-y-4">
           {/* Search + Filter */}
