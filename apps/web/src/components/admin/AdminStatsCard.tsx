@@ -38,7 +38,7 @@ export default function AdminStatsCard({
         <div className="p-1 bg-white/10 rounded-lg">
           {icon}
         </div>
-        <span>ToBoMeet System</span>
+        <span>ToboMeet System</span>
       </div>
     </div>
   );

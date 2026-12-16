@@ -22,6 +22,7 @@ import { SchedulerClientModule } from "./scheduler-client/scheduler-client.modul
 import { AiAgentModule } from "./ai-agent/ai-agent.module";
 import { VectorDbModule } from "./vector-db/vector-db.module";
 import { RedisModule } from "./redis/redis.module";
+import { MailModule } from "./mail/mail.module";
 import { AuthModule } from "./auth/auth.module";
 
 @Module({
@@ -30,6 +31,7 @@ import { AuthModule } from "./auth/auth.module";
       isGlobal: true,
     }),
     RedisModule,
+    MailModule,
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],

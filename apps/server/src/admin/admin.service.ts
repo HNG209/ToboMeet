@@ -9,7 +9,7 @@ import {
 } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Model, Types } from "mongoose";
-import * as nodemailer from "nodemailer";
+import { OnEvent } from "@nestjs/event-emitter";
 import * as fs from "fs";
 import * as path from "path";
 import { User, UserDocument } from "../users/schemas/user.schema";
@@ -26,6 +26,11 @@ import {
 import { MeetingsGateway } from "../meetings/meetings.gateway";
 import { AppGateway } from "../core/gateways/app.gateway";
 import { RedisService } from "../redis/redis.service";
+import { MailService } from "../mail/mail.service";
+import {
+  LockHistoryMailMeta,
+  MAIL_PENALTY_SENT_EVENT,
+} from "../mail/mail.types";
 import { SupabaseGuard } from "../core/guards/supabase.guard";
 import { ConfigService } from "@nestjs/config";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
@@ -46,6 +51,7 @@ export class AdminService {
     private readonly meetingsGateway: MeetingsGateway,
     private readonly appGateway: AppGateway,
     private readonly redisService: RedisService,
+    private readonly mailService: MailService,
     private configService: ConfigService,
   ) {
     const supabaseUrl = this.configService.get<string>("SUPABASE_URL");
@@ -550,92 +556,25 @@ export class AdminService {
     }
   }
 
-  async sendLockEmail(email: string) {
-    const host = this.configService.get<string>("SMTP_HOST");
-    const port = this.configService.get<number>("SMTP_PORT") || 587;
-    const user = this.configService.get<string>("SMTP_USER");
-    const pass = this.configService.get<string>("SMTP_PASS");
-    const from =
-      this.configService.get<string>("SMTP_FROM") ||
-      '"ToboMeet Support" <noreply@tobomeet.com>';
-
-    this.logEmailDebug(
-      `[SMTP Config] host=${host || "missing"}, port=${port}, user=${user || "missing"}, pass=${pass ? "***" : "missing"}`,
-    );
-
-    if (!host || !user || !pass) {
-      throw new Error(
-        "Cấu hình SMTP (SMTP_HOST, SMTP_USER, SMTP_PASS) bị thiếu trong file .env của server.",
+  @OnEvent(MAIL_PENALTY_SENT_EVENT, { async: true })
+  async handlePenaltyMailSent(meta: LockHistoryMailMeta): Promise<void> {
+    if (!meta?.userId || !meta?.lockedAtIso) return;
+    try {
+      await this.userModel
+        .updateOne(
+          {
+            _id: meta.userId,
+            "lockHistory.lockedAt": new Date(meta.lockedAtIso),
+          },
+          { $set: { "lockHistory.$.emailSent": true } },
+        )
+        .exec();
+    } catch (err) {
+      this.logEmailDebug(
+        `Lỗi cập nhật trạng thái emailSent cho user ${meta.userId}`,
+        err,
       );
     }
-
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: Number(port) === 465,
-      auth: { user, pass },
-    });
-
-    const mailOptions = {
-      from,
-      to: email,
-      subject: "Thông báo tài khoản bị khóa",
-      text: `Chào bạn,
-
-Tài khoản của bạn trên hệ thống ToboMeet đã bị khóa bởi Quản trị viên.
-Bạn sẽ không thể đăng nhập vào hệ thống cho đến khi tài khoản được mở khóa.
-
-Nếu bạn cần hỗ trợ hoặc cho rằng đây là một sự nhầm lẫn, vui lòng liên hệ với Quản trị viên của chúng tôi.
-
-Trân trọng,
-Đội ngũ hỗ trợ ToboMeet`,
-    };
-
-    await transporter.sendMail(mailOptions);
-  }
-
-  async sendUnlockEmail(email: string) {
-    const host = this.configService.get<string>("SMTP_HOST");
-    const port = this.configService.get<number>("SMTP_PORT") || 587;
-    const user = this.configService.get<string>("SMTP_USER");
-    const pass = this.configService.get<string>("SMTP_PASS");
-    const from =
-      this.configService.get<string>("SMTP_FROM") ||
-      '"ToboMeet Support" <noreply@tobomeet.com>';
-
-    this.logEmailDebug(
-      `[SMTP Config] host=${host || "missing"}, port=${port}, user=${user || "missing"}, pass=${pass ? "***" : "missing"}`,
-    );
-
-    if (!host || !user || !pass) {
-      throw new Error(
-        "Cấu hình SMTP (SMTP_HOST, SMTP_USER, SMTP_PASS) bị thiếu trong file .env của server.",
-      );
-    }
-
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: Number(port) === 465,
-      auth: { user, pass },
-    });
-
-    const mailOptions = {
-      from,
-      to: email,
-      subject: "Thông báo tài khoản đã được mở khóa",
-      text: `Chào bạn,
-
-Tài khoản của bạn trên hệ thống ToboMeet đã được mở khóa bởi Quản trị viên.
-Bạn có thể đăng nhập và sử dụng hệ thống bình thường kể từ bây giờ.
-
-Nếu bạn vẫn gặp sự cố khi đăng nhập, vui lòng liên hệ với Quản trị viên của chúng tôi để được hỗ trợ.
-
-Trân trọng,
-Đội ngũ hỗ trợ ToboMeet`,
-    };
-
-    await transporter.sendMail(mailOptions);
   }
 
   generateRandomPassword(): string {
@@ -659,53 +598,6 @@ Trân trọng,
       .split("")
       .sort(() => 0.5 - Math.random())
       .join("");
-  }
-
-  async sendResetPasswordEmail(email: string, newPassword: string) {
-    const host = this.configService.get<string>("SMTP_HOST");
-    const port = this.configService.get<number>("SMTP_PORT") || 587;
-    const user = this.configService.get<string>("SMTP_USER");
-    const pass = this.configService.get<string>("SMTP_PASS");
-    const from =
-      this.configService.get<string>("SMTP_FROM") ||
-      '"ToboMeet Support" <noreply@tobomeet.com>';
-
-    this.logEmailDebug(
-      `[SMTP Config] host=${host || "missing"}, port=${port}, user=${user || "missing"}, pass=${pass ? "***" : "missing"}`,
-    );
-
-    if (!host || !user || !pass) {
-      throw new Error("Cấu hình SMTP bị thiếu.");
-    }
-
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: Number(port) === 465,
-      auth: { user, pass },
-    });
-
-    const mailOptions = {
-      from,
-      to: email,
-      subject: "Mật khẩu tài khoản đã được đặt lại",
-      text: `Xin chào,
-
-Quản trị viên đã đặt lại mật khẩu cho tài khoản của bạn.
-
-Mật khẩu mới:
-
-${newPassword}
-
-Bạn có thể sử dụng mật khẩu này để đăng nhập vào hệ thống.
-
-Để đảm bảo an toàn, vui lòng đổi mật khẩu sau khi đăng nhập.
-
-Trân trọng,
-Đội ngũ hỗ trợ ToboMeet`,
-    };
-
-    await transporter.sendMail(mailOptions);
   }
 
   async resetUserPassword(id: string, adminEmail: string) {
@@ -748,15 +640,8 @@ Trân trọng,
       );
     }
 
-    // Gửi email tùy chỉnh qua SMTP
-    try {
-      await this.sendResetPasswordEmail(user.email, randomPassword);
-    } catch (emailErr: unknown) {
-      this.logEmailDebug(
-        `Gửi email mật khẩu mới thất bại đến ${user.email}`,
-        emailErr,
-      );
-    }
+    // Gửi email mật khẩu mới bất đồng bộ qua MailModule (BullMQ)
+    this.mailService.sendResetPasswordEmailAsync(user.email, randomPassword);
 
     // Ghi Audit Log vào audit.log
     try {
@@ -775,69 +660,13 @@ Trân trọng,
     };
   }
 
-  async sendDeleteEmail(email: string) {
-    const host = this.configService.get<string>("SMTP_HOST");
-    const port = this.configService.get<number>("SMTP_PORT") || 587;
-    const user = this.configService.get<string>("SMTP_USER");
-    const pass = this.configService.get<string>("SMTP_PASS");
-    const from =
-      this.configService.get<string>("SMTP_FROM") ||
-      '"ToboMeet Support" <noreply@tobomeet.com>';
-
-    this.logEmailDebug(
-      `[SMTP Config] host=${host || "missing"}, port=${port}, user=${user || "missing"}, pass=${pass ? "***" : "missing"}`,
-    );
-
-    if (!host || !user || !pass) {
-      throw new Error("Cấu hình SMTP bị thiếu.");
-    }
-
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: Number(port) === 465,
-      auth: { user, pass },
-    });
-
-    const mailOptions = {
-      from,
-      to: email,
-      subject: "Thông báo tài khoản bị xóa vĩnh viễn",
-      text: `Chào bạn,
-
-Tài khoản của bạn trên hệ thống ToboMeet đã bị xóa vĩnh viễn bởi Quản trị viên.
-Bạn sẽ không thể tiếp tục đăng nhập hoặc sử dụng hệ thống này nữa.
-
-Trân trọng,
-Đội ngũ hỗ trợ ToboMeet`,
-    };
-
-    await transporter.sendMail(mailOptions);
-  }
-
   async deleteUserAccount(id: string) {
     const user = await this.userModel.findById(id).exec();
     if (!user) {
       throw new NotFoundException("Người dùng không tồn tại");
     }
 
-    // 1. Gửi email thông báo xóa vĩnh viễn trước khi xóa
-    this.logEmailDebug(
-      `[Debug] Bắt đầu gọi sendDeleteEmail cho email: ${user.email}`,
-    );
-    try {
-      await this.sendDeleteEmail(user.email);
-      this.logEmailDebug(
-        `[Debug] Đã gửi email xóa vĩnh viễn thành công tới ${user.email}`,
-      );
-    } catch (err: unknown) {
-      this.logEmailDebug(
-        `[Debug ERROR] Gửi email xóa vĩnh viễn thất bại đến ${user.email}`,
-        err,
-      );
-    }
-
-    // 2. Xóa trên Supabase
+    // 1. Xóa trên Supabase
     const { error: deleteError } =
       await this.supabaseAdmin.auth.admin.deleteUser(user.supabaseId);
 
@@ -848,92 +677,16 @@ Trân trọng,
       );
     }
 
-    // 3. Xóa hoàn toàn bản ghi trong MongoDB
+    // 2. Xóa hoàn toàn bản ghi trong MongoDB
     await this.userModel.deleteOne({ _id: user._id }).exec();
+
+    // 3. Gửi email thông báo xóa vĩnh viễn bất đồng bộ qua MailModule (BullMQ)
+    this.mailService.sendDeleteEmailAsync(user.email);
 
     return { success: true, message: "Đã xóa tài khoản vĩnh viễn thành công" };
   }
 
   // --- HỆ THỐNG XỬ LÝ VI PHẠM & KHÓA TÀI KHOẢN ---
-
-  async sendPenaltyEmail(
-    email: string,
-    details: {
-      violationType: string;
-      lockReason: string;
-      actualDuration: string;
-      lockedAt: Date;
-      lockedUntil?: Date;
-    },
-  ) {
-    const host = this.configService.get<string>("SMTP_HOST");
-    const port = this.configService.get<number>("SMTP_PORT") || 587;
-    const user = this.configService.get<string>("SMTP_USER");
-    const pass = this.configService.get<string>("SMTP_PASS");
-    const from =
-      this.configService.get<string>("SMTP_FROM") ||
-      '"ToboMeet Support" <noreply@tobomeet.com>';
-
-    if (!host || !user || !pass) {
-      throw new Error("Cấu hình SMTP bị thiếu.");
-    }
-
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure: Number(port) === 465,
-      auth: { user, pass },
-    });
-
-    const formatTime = (d?: Date) => {
-      if (!d)
-        return "Tài khoản của bạn đã bị khóa cho đến khi quản trị viên mở khóa.";
-      return d.toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
-    };
-
-    const isWarning =
-      details.actualDuration === "Cảnh báo" ||
-      details.actualDuration === "warning";
-    const subject = isWarning
-      ? "Cảnh cáo vi phạm tài khoản ToboMeet"
-      : "Thông báo tài khoản bị khóa";
-
-    let text = `Chào bạn,\n\n`;
-    if (isWarning) {
-      text += `Tài khoản của bạn trên ToboMeet đã bị nhắc nhở/cảnh cáo vì hành vi vi phạm.\n\n`;
-    } else {
-      text += `Tài khoản của bạn trên ToboMeet đã bị khóa.\n\n`;
-    }
-
-    text += `Chi tiết xử lý vi phạm:\n`;
-    text += `- Hành vi vi phạm: ${details.violationType}\n`;
-    text += `- Lý do khóa: ${details.lockReason}\n`;
-    text += `- Thời gian áp dụng: ${details.actualDuration}\n`;
-    text += `- Thời điểm bắt đầu: ${formatTime(details.lockedAt)}\n`;
-
-    if (!isWarning) {
-      if (!details.lockedUntil) {
-        text += `- Thời điểm kết thúc dự kiến: Tài khoản của bạn đã bị khóa cho đến khi quản trị viên mở khóa.\n\n`;
-      } else {
-        text += `- Thời điểm kết thúc dự kiến: ${formatTime(details.lockedUntil)}\n\n`;
-      }
-      text += `Bạn sẽ không thể đăng nhập hoặc thực hiện các cuộc họp trong thời gian bị khóa.\n`;
-    } else {
-      text += `\nLưu ý: Đây là cảnh cáo đầu tiên. Nếu bạn tiếp tục vi phạm hành vi này, tài khoản của bạn sẽ bị tạm khóa theo quy định.\n`;
-    }
-
-    text += `\nNếu bạn có thắc mắc hoặc cho rằng đây là một sự nhầm lẫn, vui lòng liên hệ với Quản trị viên để được hỗ trợ.\n\n`;
-    text += `Trân trọng,\nĐội ngũ hỗ trợ ToboMeet`;
-
-    const mailOptions = {
-      from,
-      to: email,
-      subject,
-      text,
-    };
-
-    await transporter.sendMail(mailOptions);
-  }
 
   async checkLockByEmail(email: string) {
     const normalizedEmail = email.trim().toLowerCase();
@@ -1076,8 +829,6 @@ Trân trọng,
     const lockedAt = new Date();
 
     // 3. Thực hiện khóa hoặc cảnh báo
-    let emailSentSuccess = false;
-
     const validLockSource: "MANUAL" | "AI" =
       lockSource === "AI" ? "AI" : "MANUAL";
 
@@ -1144,32 +895,27 @@ Trân trọng,
       }
     }
 
-    // 4. Gửi email thông báo (bắt buộc)
-    let emailWarning: string | undefined = undefined;
-    try {
-      await this.sendPenaltyEmail(user.email, {
+    // 4. Lưu lịch sử khóa vào DB trước rồi đẩy email bất đồng bộ vào MailModule (BullMQ)
+    await user.save();
+
+    const emailQueued = this.mailService.sendPenaltyEmailAsync(
+      user.email,
+      {
         violationType: normalizedViolation,
         lockReason: finalReason,
         actualDuration,
-        lockedAt,
-        lockedUntil: untilDate,
-      });
-      emailSentSuccess = true;
-    } catch (err: unknown) {
-      const errObj = err as Error;
-      this.logEmailDebug(
-        `Lỗi gửi email phạt cho ${user.email}: ${errObj.message}`,
-      );
-      emailWarning =
-        "Tài khoản đã được khóa thành công nhưng hệ thống không thể gửi email thông báo. Vui lòng kiểm tra dịch vụ Email.";
-    }
+        lockedAt: lockedAt.toISOString(),
+        lockedUntil: untilDate?.toISOString(),
+      },
+      {
+        userId: user._id.toString(),
+        lockedAtIso: lockedAt.toISOString(),
+      },
+    );
 
-    if (user.lockHistory.length > 0) {
-      user.lockHistory[user.lockHistory.length - 1].emailSent =
-        emailSentSuccess;
-    }
-
-    await user.save();
+    const emailWarning = emailQueued
+      ? undefined
+      : "Tài khoản đã được khóa thành công nhưng hệ thống chưa cấu hình dịch vụ Email (SMTP).";
 
     let violationCountsObj = {};
     if (user.violationCounts) {
@@ -1183,7 +929,7 @@ Trân trọng,
       lockType: user.lockType,
       lockedUntil: user.lockedUntil,
       violationCounts: violationCountsObj,
-      emailSent: emailSentSuccess,
+      emailSent: emailQueued,
       emailWarning,
     };
   }
@@ -1223,14 +969,8 @@ Trân trọng,
       this.logEmailDebug(`Lỗi gỡ ban trên Supabase: ${banError.message}`);
     }
 
-    try {
-      await this.sendUnlockEmail(user.email);
-    } catch (err: unknown) {
-      const errObj = err as Error;
-      this.logEmailDebug(
-        `Lỗi gửi email mở khóa đến ${user.email}: ${errObj.message}`,
-      );
-    }
+    // Gửi email mở khóa bất đồng bộ qua MailModule (BullMQ)
+    this.mailService.sendUnlockEmailAsync(user.email);
 
     return { success: true, message: "Mở khóa tài khoản thành công" };
   }
@@ -1316,32 +1056,26 @@ Trân trọng,
       ban_duration: banDuration,
     });
 
-    let emailSentSuccess = false;
-    let emailWarning: string | undefined = undefined;
-    try {
-      await this.sendPenaltyEmail(user.email, {
+    await user.save();
+
+    const emailQueued = this.mailService.sendPenaltyEmailAsync(
+      user.email,
+      {
         violationType: `${user.violationType || "Vi phạm"} (Gia hạn)`,
         lockReason,
         actualDuration,
-        lockedAt,
-        lockedUntil: untilDate,
-      });
-      emailSentSuccess = true;
-    } catch (err: unknown) {
-      const errObj = err as Error;
-      this.logEmailDebug(
-        `Lỗi gửi email gia hạn khóa đến ${user.email}: ${errObj.message}`,
-      );
-      emailWarning =
-        "Tài khoản đã được khóa thành công nhưng hệ thống không thể gửi email thông báo. Vui lòng kiểm tra dịch vụ Email.";
-    }
+        lockedAt: lockedAt.toISOString(),
+        lockedUntil: untilDate?.toISOString(),
+      },
+      {
+        userId: user._id.toString(),
+        lockedAtIso: lockedAt.toISOString(),
+      },
+    );
 
-    if (user.lockHistory.length > 0) {
-      user.lockHistory[user.lockHistory.length - 1].emailSent =
-        emailSentSuccess;
-    }
-
-    await user.save();
+    const emailWarning = emailQueued
+      ? undefined
+      : "Tài khoản đã được khóa thành công nhưng hệ thống chưa cấu hình dịch vụ Email (SMTP).";
 
     return {
       success: true,

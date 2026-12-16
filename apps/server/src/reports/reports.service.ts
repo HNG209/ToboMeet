@@ -8,16 +8,14 @@ import { User, UserDocument } from "../users/schemas/user.schema";
 import { CreateReportDto } from "./dto/create-report.dto";
 import { CreateRoomReportDto, UpdateRoomReportStatusDto } from "./dto/create-room-report.dto";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import * as nodemailer from "nodemailer";
 import * as path from "path";
 import * as crypto from "crypto";
 import { MeetingsService } from "../meetings/meetings.service";
 import { R2StorageService } from "../r2-storage/r2-storage.service";
+import { MailService } from "../mail/mail.service";
 
 @Injectable()
 export class ReportsService {
-  private transporter: nodemailer.Transporter;
-
   constructor(
     @InjectModel(Report.name)
     private readonly reportModel: Model<ReportDocument>,
@@ -31,23 +29,8 @@ export class ReportsService {
     @Inject(forwardRef(() => MeetingsService))
     private readonly meetingsService: MeetingsService,
     private readonly r2StorageService: R2StorageService,
-  ) {
-    const host = process.env.SMTP_HOST || "smtp.gmail.com";
-    const port = parseInt(process.env.SMTP_PORT || "587", 10);
-    const secure = process.env.SMTP_SECURE === "true";
-    const userMail = process.env.SMTP_USER || "";
-    const pass = process.env.SMTP_PASS || "";
-
-    this.transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: {
-        user: userMail,
-        pass,
-      },
-    });
-  }
+    private readonly mailService: MailService,
+  ) {}
 
   /**
    * Sinh Signed Upload URL trên Cloudflare R2 cho bằng chứng báo cáo / tệp đính kèm (report-evidence/YYYY/MM/)
@@ -360,61 +343,23 @@ export class ReportsService {
       });
     }
 
-    // 3. Gửi Email thông báo (Gửi bất đồng bộ ngầm, không blocking HTTP response của Admin)
+    // 3. Gửi Email thông báo bất đồng bộ qua MailModule (BullMQ, không chặn HTTP response của Admin)
     if (dto.status === "RESOLVED" || dto.status === "REJECTED") {
-      const isBlocked = dto.actionResult === "blocked";
-      const isApproved = dto.status === "RESOLVED";
+      const emailStatus =
+        dto.actionResult === "blocked"
+          ? "blocked"
+          : dto.status === "RESOLVED"
+            ? "approved"
+            : "rejected";
 
-      const subject = isBlocked
-        ? `[ToboMeet Safety] Thông báo khóa phòng họp vi phạm: ${report.roomName}`
-        : isApproved
-        ? `[ToboMeet Safety] Báo cáo phòng họp "${report.roomName}" đã được phê duyệt`
-        : `[ToboMeet Safety] Phản hồi về báo cáo phòng họp "${report.roomName}"`;
-
-      const resultText = isBlocked
-        ? "Đã xác minh vi phạm nghiêm trọng và khóa phòng họp"
-        : isApproved
-        ? "Báo cáo được phê duyệt (Đã ghi nhận & gửi nhắc nhở chủ phòng)"
-        : "Báo cáo bị từ chối do chưa đủ cơ sở vi phạm";
-
-      // Email cho người báo cáo
-      if (reporter && reporter.email) {
-        this.transporter
-          .sendMail({
-            from: `"ToboMeet Safety" <${process.env.SMTP_USER}>`,
-            to: reporter.email,
-            subject,
-            html: `<p>Xin chào <strong>${reporter.displayName || "bạn"}</strong>,</p>
-                   <p>Báo cáo phòng họp <strong>"${report.roomName}"</strong> của bạn đã được quản trị viên xử lý.</p>
-                   <p><strong>Kết quả xử lý:</strong> ${resultText}</p>
-                   <p><strong>Ghi chú từ Admin:</strong> ${dto.note || "Hệ thống đã ghi nhận phản hồi của bạn."}</p>
-                   <p>Cảm ơn sự đóng góp của bạn để giữ cộng đồng ToboMeet an toàn.</p>`,
-          })
-          .catch((mailErr) => console.error("Lỗi gửi email cho reporter:", mailErr));
-      }
-
-      // Email cho chủ phòng bị báo cáo
-      if (owner && owner.email) {
-        const ownerContent = isBlocked
-          ? `<p>Xin chào <strong>${owner.displayName || "Chủ phòng"}</strong>,</p>
-             <p>Phòng họp <strong>"${report.roomName}"</strong> của bạn đã bị khóa vĩnh viễn do vi phạm chính sách cộng đồng (Lý do: ${report.reason}).</p>
-             <p><strong>Nội dung xử lý từ Admin:</strong> ${dto.note || "Phòng họp đã giải tán."}</p>`
-          : isApproved
-          ? `<p>Xin chào <strong>${owner.displayName || "Chủ phòng"}</strong>,</p>
-             <p>Phòng họp <strong>"${report.roomName}"</strong> của bạn nhận được phản ánh vi phạm (${report.reason}). Ban quản trị yêu cầu bạn kiểm tra và quản lý phòng họp tuân thủ quy định.</p>
-             <p><strong>Nhắc nhở từ Admin:</strong> ${dto.note || "Vui lòng giữ trật tự và văn minh trong phòng họp."}</p>`
-          : `<p>Xin chào <strong>${owner.displayName || "Chủ phòng"}</strong>,</p>
-             <p>Phòng họp <strong>"${report.roomName}"</strong> của bạn đã được kiểm tra sau khi có báo cáo. Ban quản trị xác nhận phòng họp hiện tại tuân thủ quy định.</p>`;
-
-        this.transporter
-          .sendMail({
-            from: `"ToboMeet Safety" <${process.env.SMTP_USER}>`,
-            to: owner.email,
-            subject,
-            html: ownerContent,
-          })
-          .catch((mailErr) => console.error("Lỗi gửi email cho owner:", mailErr));
-      }
+      this.mailService.sendRoomReportResultEmailsAsync({
+        reporter,
+        owner,
+        roomName: report.roomName,
+        reason: report.reason,
+        status: emailStatus,
+        note: dto.note,
+      });
     }
 
     return report;

@@ -1327,7 +1327,7 @@
     "logout": "Log out",
     "user_management": "User Management",
     "user_management_desc": "Manage user roles, lock/unlock status, and account settings.",
-    "desc": "Real-time statistics and resource administration for ToBoMeet.",
+    "desc": "Real-time statistics and resource administration for ToboMeet.",
     "total_users": "Total Users",
     "online_users": "Online Users",
     "active_meetings": "Active Meetings",

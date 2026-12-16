@@ -26,14 +26,12 @@ import { MeetingsService } from "../meetings/meetings.service";
 import { MeetingsGateway } from "../meetings/meetings.gateway";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { ROOM_ACTIVITY_EVENT } from "../rooms/room-activity.service";
+import { MailService } from "../mail/mail.service";
 import * as path from "path";
 import * as fs from "fs";
-import * as nodemailer from "nodemailer";
 
 @Injectable()
 export class AdminRoomsService {
-  private transporter: nodemailer.Transporter;
-
   constructor(
     @InjectModel(Room.name) private roomModel: Model<RoomDocument>,
     @InjectModel(RoomReport.name)
@@ -48,24 +46,8 @@ export class AdminRoomsService {
     @Inject(forwardRef(() => MeetingsGateway))
     private readonly meetingsGateway: MeetingsGateway,
     private readonly eventEmitter: EventEmitter2,
-  ) {
-    // Khởi tạo mailer tương tự admin.service
-    const host = process.env.SMTP_HOST || "smtp.gmail.com";
-    const port = parseInt(process.env.SMTP_PORT || "587", 10);
-    const secure = process.env.SMTP_SECURE === "true";
-    const userMail = process.env.SMTP_USER || "";
-    const pass = process.env.SMTP_PASS || "";
-
-    this.transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: {
-        user: userMail,
-        pass,
-      },
-    });
-  }
+    private readonly mailService: MailService,
+  ) {}
 
   private logAudit(action: string, adminEmail: string, details: string) {
     try {
@@ -443,26 +425,20 @@ export class AdminRoomsService {
       `Room: ${room.name} (${room.code}) - Reason: ${reason}`,
     );
 
-    // 5. Send Email to Host
+    // 5. Gửi Email thông báo giải tán phòng bất đồng bộ tới chủ phòng qua MailModule
     const host = await this.userModel
       .findOne({ supabaseId: room.ownerId })
+      .select("email displayName")
+      .lean()
       .exec();
-    if (host && host.email) {
-      try {
-        const mailOptions = {
-          from: `"ToboMeet System" <${process.env.SMTP_USER}>`,
-          to: host.email,
-          subject: `[ToboMeet] Thông báo giải tán phòng họp: ${room.name}`,
-          text: `Xin chào ${host.displayName || "chủ phòng"},\n\nPhòng họp "${room.name}" (Mã phòng: ${room.code}) của bạn đã bị Quản trị viên giải tán do vi phạm chính sách: ${reason}.\n\nMọi kết nối đến phòng đã bị ngắt. Vui lòng liên hệ hỗ trợ nếu cần thêm thông tin.\n\nTrân trọng,\nĐội ngũ ToboMeet.`,
-          html: `<p>Xin chào <strong>${host.displayName || "chủ phòng"}</strong>,</p><p>Phòng họp <strong>"${room.name}"</strong> (Mã phòng: ${room.code}) của bạn đã bị Quản trị viên giải tán do vi phạm chính sách: <strong>${reason}</strong>.</p><p>Mọi kết nối đến phòng đã bị ngắt. Vui lòng liên hệ bộ phận hỗ trợ nếu cần biết thêm thông tin chi tiết.</p><p>Trân trọng,<br>Đội ngũ ToboMeet.</p>`,
-        };
-        await this.transporter.sendMail(mailOptions);
-      } catch (mailErr) {
-        console.error(
-          `Không thể gửi email giải tán phòng đến ${host.email}:`,
-          mailErr,
-        );
-      }
+    if (host?.email) {
+      this.mailService.sendRoomDisbandedEmailAsync({
+        to: host.email,
+        displayName: host.displayName,
+        roomName: room.name,
+        roomCode: room.code,
+        reason,
+      });
     }
 
     return { success: true, message: "Giải tán phòng họp thành công" };
