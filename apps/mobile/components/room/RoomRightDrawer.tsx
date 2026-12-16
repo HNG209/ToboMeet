@@ -138,7 +138,6 @@ export default function RoomRightDrawer({
                         </Text>
                       )}
                     </View>
-                    <View className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-white" />
                   </View>
                   <View className="flex-1">
                     <Text className="text-base font-bold text-slate-800">

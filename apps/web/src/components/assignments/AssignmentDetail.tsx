@@ -254,43 +254,7 @@ export default function AssignmentDetail({
     refetchSubmissionRef.current = refetchSubmission;
   }, [refetchSubmission]);
 
-  // Realtime updates via socket for grading & submission deletion
-  useEffect(() => {
-    if (!socket.connected) socket.connect();
-
-    const handleAssignmentGraded = (data: any) => {
-      if (data.roomId === assignmentRoomId && refetchSubmissionRef.current) {
-        if (!isTeacherRef.current) {
-          try {
-            refetchSubmissionRef.current();
-          } catch (e) {
-            // Ignore skipped query
-          }
-        }
-      }
-    };
-
-    const handleSubmissionDeleted = (data: any) => {
-      const eventAssignId = String(data?.assignmentId || data?.submission?.assignmentId || "");
-      if ((eventAssignId === assignmentId || data?.roomId === assignmentRoomId) && refetchSubmissionRef.current) {
-        if (!isTeacherRef.current) {
-          try {
-            refetchSubmissionRef.current();
-          } catch (e) {
-            // Ignore skipped query
-          }
-        }
-      }
-    };
-
-    socket.on("assignment_graded", handleAssignmentGraded);
-    socket.on("assignment_submission_deleted", handleSubmissionDeleted);
-
-    return () => {
-      socket.off("assignment_graded", handleAssignmentGraded);
-      socket.off("assignment_submission_deleted", handleSubmissionDeleted);
-    };
-  }, [assignmentId, assignmentRoomId]);
+  // Việc đồng bộ realtime chấm điểm / hủy bài nộp đã do `useAssignmentsSyncSocket` vá thẳng vào RTK Query cache (không refetch).
 
   // Date formatting helpers matching Moodle format (e.g. Sunday, 15 December 2024, 12:00 AM)
   const formatLMSDate = (dateStr: string | Date) => {

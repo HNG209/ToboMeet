@@ -25,7 +25,6 @@ export const assignmentsApi = baseApi.injectEndpoints({
         method: "POST",
         data: body,
       }),
-      invalidatesTags: [{ type: "Assignments", id: "LIST" }],
     }),
     updateAssignment: builder.mutation<any, { id: string; body: any }>({
       query: ({ id, body }) => ({
@@ -33,17 +32,12 @@ export const assignmentsApi = baseApi.injectEndpoints({
         method: "PUT",
         data: body,
       }),
-      invalidatesTags: (result, error, { id }) => [
-        { type: "Assignments", id: "LIST" },
-        { type: "Assignments", id },
-      ],
     }),
     deleteAssignment: builder.mutation<any, string>({
       query: (id) => ({
         url: `/assignments/${id}`,
         method: "DELETE",
       }),
-      invalidatesTags: [{ type: "Assignments", id: "LIST" }],
     }),
     submitAssignment: builder.mutation<any, { id: string; body: any }>({
       query: ({ id, body }) => ({
@@ -51,11 +45,6 @@ export const assignmentsApi = baseApi.injectEndpoints({
         method: "POST",
         data: body,
       }),
-      invalidatesTags: (result, error, { id }) => [
-        { type: "Submissions", id: "LIST" },
-        { type: "Submissions", id: `MY_${id}` },
-        { type: "Assignments", id },
-      ],
     }),
     getSubmissions: builder.query<any[], string>({
       query: (assignmentId) => ({ url: `/assignments/${assignmentId}/submissions` }),
@@ -78,24 +67,12 @@ export const assignmentsApi = baseApi.injectEndpoints({
         method: "POST",
         data: body,
       }),
-      invalidatesTags: (result, error, { assignmentId }) => [
-        { type: "Submissions", id: "LIST" },
-        { type: "Submissions", id: `MY_${assignmentId}` },
-        { type: "Assignments", id: "LIST" },
-        { type: "Assignments", id: assignmentId },
-      ],
     }),
     deleteSubmission: builder.mutation<any, string>({
       query: (assignmentId) => ({
         url: `/assignments/${assignmentId}/submit`,
         method: "DELETE",
       }),
-      invalidatesTags: (result, error, assignmentId) => [
-        { type: "Submissions", id: "LIST" },
-        { type: "Submissions", id: `MY_${assignmentId}` },
-        { type: "Assignments", id: "LIST" },
-        { type: "Assignments", id: assignmentId },
-      ],
     }),
     addSubmissionComment: builder.mutation<any, { submissionId: string; content: string; assignmentId: string }>({
       query: ({ submissionId, content }) => ({
@@ -127,18 +104,12 @@ export const assignmentsApi = baseApi.injectEndpoints({
         method: "POST",
         data: { content, memberId },
       }),
-      invalidatesTags: (result, error, { assignmentId }) => [
-        { type: "Assignments", id: `COMMENTS_${assignmentId}` },
-      ],
     }),
     deleteAssignmentComment: builder.mutation<any, { assignmentId: string; commentId: string }>({
       query: ({ assignmentId, commentId }) => ({
         url: `/assignments/${assignmentId}/comments/${commentId}`,
         method: "DELETE",
       }),
-      invalidatesTags: (result, error, { assignmentId }) => [
-        { type: "Assignments", id: `COMMENTS_${assignmentId}` },
-      ],
     }),
 
     // ─── Quiz endpoints ────────────────────────────────────────────────────
@@ -160,8 +131,7 @@ export const assignmentsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: (result, error, { id }) => [
         { type: "Submissions", id: `QUIZ_${id}` },
-        { type: "Submissions", id: "LIST" },
-        { type: "Assignments", id: "LIST" },
+        { type: "Submissions", id: `QUIZ_RESULTS_${id}` },
       ],
     }),
     gradeEssayQuestion: builder.mutation<
@@ -174,8 +144,7 @@ export const assignmentsApi = baseApi.injectEndpoints({
         data: { studentId, essayScores },
       }),
       invalidatesTags: (result, error, { assignmentId }) => [
-        { type: "Submissions", id: "LIST" },
-        { type: "Submissions", id: `QUIZ_${assignmentId}` },
+        { type: "Submissions", id: `QUIZ_RESULTS_${assignmentId}` },
       ],
     }),
     getQuizResults: builder.query<any, string>({

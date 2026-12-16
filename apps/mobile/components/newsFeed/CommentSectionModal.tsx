@@ -100,20 +100,6 @@ function ThreadedCommentItemMobile({
               <Text className="font-bold text-slate-800 text-xs">
                 {comment.author?.displayName || "User"}
               </Text>
-              {comment.author?.role === "owner" && (
-                <View className="bg-amber-100 px-1.5 py-0.5 rounded">
-                  <Text className="text-[9px] font-bold text-amber-700">
-                    {t("news_feed.owner")}
-                  </Text>
-                </View>
-              )}
-              {comment.author?.role === "admin" && (
-                <View className="bg-blue-100 px-1.5 py-0.5 rounded">
-                  <Text className="text-[9px] font-bold text-blue-700">
-                    Admin
-                  </Text>
-                </View>
-              )}
               <Text className="text-[10px] text-slate-400">
                 {formatTimeAgo(comment.createdAt)}
               </Text>

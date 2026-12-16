@@ -75,7 +75,6 @@ interface ThreadedCommentItemProps {
   onSetReplyText: (text: string) => void;
   onSubmitReply: (e: React.FormEvent, parentId: string) => void;
   onDeleteComment: (id: string) => void;
-  getRoleLabel: (role?: string) => React.ReactNode;
   formatTimeAgo: (dateStr: string) => string;
   t: (key: string, options?: any) => string;
 }
@@ -91,7 +90,6 @@ function ThreadedCommentItem({
   onSetReplyText,
   onSubmitReply,
   onDeleteComment,
-  getRoleLabel,
   formatTimeAgo,
   t,
 }: ThreadedCommentItemProps) {
@@ -123,7 +121,6 @@ function ThreadedCommentItem({
               <span className="text-xs font-bold text-slate-800">
                 {comment.author?.displayName}
               </span>
-              {getRoleLabel(comment.author?.role)}
               <span className="text-[10px] text-slate-400">
                 {formatTimeAgo(comment.createdAt)}
               </span>
@@ -216,7 +213,6 @@ function ThreadedCommentItem({
               onSetReplyText={onSetReplyText}
               onSubmitReply={onSubmitReply}
               onDeleteComment={onDeleteComment}
-              getRoleLabel={getRoleLabel}
               formatTimeAgo={formatTimeAgo}
               t={t}
             />
@@ -290,9 +286,9 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
     } catch (err: any) {
       toast.error(
         err?.data?.message ||
-          (locale === "vi"
-            ? "Không thể cập nhật trạng thái tham gia"
-            : "Failed to join event"),
+        (locale === "vi"
+          ? "Không thể cập nhật trạng thái tham gia"
+          : "Failed to join event"),
       );
     }
   };
@@ -484,18 +480,6 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
     );
   };
 
-  const getRoleLabel = (role?: string) => {
-    const r = role?.toLowerCase();
-    if (r === "owner" || r === "admin") {
-      return (
-        <span className="bg-brand-50 text-brand-600 px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider">
-          {t("teacher_label")}
-        </span>
-      );
-    }
-    return null;
-  };
-
   const totalReactionsCount = post.reactionStats?.reduce((sum, curr) => sum + curr.count, 0) || 0;
   const userReaction = post.userReaction;
 
@@ -537,7 +521,6 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
               <span className="text-sm font-bold text-slate-800">
                 {post.author?.displayName}
               </span>
-              {getRoleLabel(post.author?.role)}
             </div>
             <div className="flex items-center gap-1.5 mt-0.5 text-xs text-slate-400">
               <span>{formatTimeAgo(post.createdAt)}</span>
@@ -622,10 +605,10 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
                     const daysEn = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
                     const isVi = locale === "vi";
                     const dayName = isVi ? daysVi[date.getDay()] : daysEn[date.getDay()];
-                    
+
                     const hours = date.getHours().toString().padStart(2, "0");
                     const minutes = date.getMinutes().toString().padStart(2, "0");
-                    
+
                     // Định dạng text
                     if (isVi) {
                       return `${dayName}, ${date.getDate()} tháng ${date.getMonth() + 1}, ${date.getFullYear()} ${hours}:${minutes}`;
@@ -637,7 +620,7 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
                 </p>
               </div>
             </div>
-            
+
             {isEventJoined ? (
               <button
                 disabled
@@ -657,7 +640,7 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
               </button>
             )}
           </div>
-          
+
           <div className="text-xs font-bold text-slate-400 uppercase tracking-wider text-left pl-1 select-none">
             {locale === "vi" ? "Đã lên lịch cuộc họp" : "Scheduled a meeting"}
           </div>
@@ -681,10 +664,10 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
                     const daysEn = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
                     const isVi = locale === "vi";
                     const dayName = isVi ? daysVi[date.getDay()] : daysEn[date.getDay()];
-                    
+
                     const hours = date.getHours().toString().padStart(2, "0");
                     const minutes = date.getMinutes().toString().padStart(2, "0");
-                    
+
                     if (isVi) {
                       return `${dayName}, ${date.getDate()} tháng ${date.getMonth() + 1}, ${date.getFullYear()} ${hours}:${minutes}`;
                     } else {
@@ -695,7 +678,7 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
                 </p>
               </div>
             </div>
-            
+
             <button
               onClick={() => {
                 window.dispatchEvent(
@@ -711,7 +694,7 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
               {locale === "vi" ? "Xem" : "View"}
             </button>
           </div>
-          
+
           <div className="text-xs font-bold text-slate-400 uppercase tracking-wider text-left pl-1 select-none">
             {locale === "vi" ? "Đã giao nhiệm vụ" : "Assigned a task"}
           </div>
@@ -800,9 +783,8 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
           <button
             type="button"
             onClick={() => handleToggleReaction(userReaction ? userReaction : "👍")}
-            className={`flex items-center gap-1.5 cursor-pointer py-1.5 px-3 hover:bg-slate-50 rounded-xl transition-colors ${
-              userReaction ? "text-brand-600 font-bold" : "text-slate-500 font-semibold"
-            }`}
+            className={`flex items-center gap-1.5 cursor-pointer py-1.5 px-3 hover:bg-slate-50 rounded-xl transition-colors ${userReaction ? "text-brand-600 font-bold" : "text-slate-500 font-semibold"
+              }`}
           >
             {userReaction ? (
               <span className="text-base">{userReaction}</span>
@@ -881,7 +863,6 @@ export default function PostCard({ post, userId, userRole, onEdit }: PostCardPro
                   onSetReplyText={setReplyText}
                   onSubmitReply={handleCreateComment}
                   onDeleteComment={handleDeleteComment}
-                  getRoleLabel={getRoleLabel}
                   formatTimeAgo={formatTimeAgo}
                   t={t}
                 />

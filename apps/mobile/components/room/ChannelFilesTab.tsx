@@ -14,7 +14,7 @@ import {
   StatusBar,
 } from "react-native";
 import { Feather, Ionicons } from "@expo/vector-icons";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
@@ -45,6 +45,7 @@ export default function ChannelFilesTab({
   canManageFiles,
 }: ChannelFilesTabProps) {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
   const { data: files = [], isLoading, refetch } = useGetChannelFilesQuery({
     roomId,
     channelId,
@@ -573,32 +574,52 @@ export default function ChannelFilesTab({
 
   return (
     <View className="flex-1 bg-slate-50">
-      {/* Action Bar (Search & Upload) */}
-      <View className="bg-white px-4 py-3 border-b border-slate-100 flex-row items-center gap-2">
-        <View className="flex-1 flex-row items-center bg-slate-100 rounded-xl px-3 py-2">
-          <Feather name="search" size={16} color="#94A3B8" />
-          <TextInput
-            placeholder={t("files.search_placeholder")}
-            value={searchTerm}
-            onChangeText={setSearchTerm}
-            className="flex-1 ml-2 text-sm text-slate-800 focus:outline-none"
-          />
-        </View>
-
-        {/* Chỉ hiển thị nút + với Owner / Admin */}
-        {canManageFiles && (
-          <TouchableOpacity
-            onPress={() => setShowUploadMenu(true)}
-            disabled={isUploading}
-            className="w-10 h-10 bg-blue-600 rounded-xl items-center justify-center active:opacity-80 disabled:opacity-50"
-          >
-            {isUploading ? (
-              <ActivityIndicator size="small" color="#ffffff" />
-            ) : (
-              <Feather name="plus" size={20} color="#ffffff" />
+      {/* Action Bar (Search & Upload) — đồng bộ thiết kế thanh tìm kiếm Session */}
+      <View className="px-4 py-2.5 bg-white border-b border-slate-100">
+        <View className="flex-row items-center gap-2">
+          <View className="flex-1 flex-row items-center bg-slate-50 border border-slate-200 rounded-xl px-2.5 h-9">
+            <Feather name="search" size={14} color="#94A3B8" />
+            <TextInput
+              placeholder={t("files.search_placeholder")}
+              placeholderTextColor="#94A3B8"
+              value={searchTerm}
+              onChangeText={setSearchTerm}
+              returnKeyType="search"
+              style={{
+                flex: 1,
+                fontSize: 12,
+                color: "#1E293B",
+                marginLeft: 6,
+                paddingVertical: 0,
+              }}
+            />
+            {searchTerm.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setSearchTerm("")}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                className="p-0.5"
+              >
+                <Feather name="x" size={14} color="#94A3B8" />
+              </TouchableOpacity>
             )}
-          </TouchableOpacity>
-        )}
+          </View>
+
+          {/* Chỉ hiển thị nút + với Owner / Admin */}
+          {canManageFiles && (
+            <TouchableOpacity
+              onPress={() => setShowUploadMenu(true)}
+              disabled={isUploading}
+              activeOpacity={0.8}
+              className="w-9 h-9 bg-[#0052FF] active:bg-blue-700 rounded-xl items-center justify-center disabled:opacity-50"
+            >
+              {isUploading ? (
+                <ActivityIndicator size="small" color="#ffffff" />
+              ) : (
+                <Feather name="plus" size={18} color="#ffffff" />
+              )}
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
 
 
@@ -860,7 +881,10 @@ export default function ChannelFilesTab({
           activeOpacity={1}
           onPress={() => setShowUploadMenu(false)}
         >
-          <View className="bg-white rounded-t-3xl p-5 pb-10">
+          <View
+            className="bg-white rounded-t-3xl px-5 pt-5"
+            style={{ paddingBottom: Math.max(insets.bottom, 20) + 16 }}
+          >
             <View className="w-12 h-1.5 bg-slate-200 rounded-full self-center mb-5" />
             <Text className="font-bold text-slate-800 text-base mb-4 px-2">
               {t("files.upload_menu_title")}

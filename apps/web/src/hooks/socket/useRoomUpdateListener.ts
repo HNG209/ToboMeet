@@ -7,7 +7,6 @@ import { useTranslations } from "next-intl";
 import { useRoomCacheManager } from "../useRoomCacheManager";
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "@/lib/redux/store";
-import { assignmentsApi } from "@/lib/redux/api/assignmentsApi";
 
 interface UseRoomUpdateListenerOptions {
   /** Callback khi user hiện tại vừa rời kênh thành công — để component switch sang kênh khác */
@@ -251,61 +250,8 @@ export function useRoomUpdateListener(
       }
     };
 
-    const handleSubmissionDeletedGlobal = (data: any) => {
-      console.log("[WEB-GLOBAL] Received assignment_submission_deleted event:", data);
-      const eventAssignId = String(data?.assignmentId || data?.submission?.assignmentId || "");
-      if (eventAssignId) {
-        console.log("[WEB-GLOBAL] [CACHE] Updating getMySubmission cache to null for:", eventAssignId);
-        dispatchRef.current(
-          assignmentsApi.util.updateQueryData("getMySubmission", eventAssignId, () => null)
-        );
-        dispatchRef.current(
-          assignmentsApi.util.updateQueryData("getSubmissions", eventAssignId, (draft) => {
-            if (Array.isArray(draft)) {
-              return draft.filter(
-                (s: any) => s._id !== data?.submissionId && s.studentId !== data?.studentId
-              );
-            }
-            return draft;
-          })
-        );
-      }
-      dispatchRef.current(
-        assignmentsApi.util.invalidateTags([
-          { type: "Submissions", id: "LIST" },
-          { type: "Assignments", id: "LIST" },
-          ...(eventAssignId ? [{ type: "Submissions" as const, id: `MY_${eventAssignId}` }] : []),
-        ])
-      );
-    };
-
-    const handleAssignmentEventGlobal = (data: any) => {
-      const eventAssignId = String(
-        data?.assignmentId ||
-        data?.submission?.assignmentId ||
-        data?.assignment?._id ||
-        data?._id ||
-        ""
-      );
-      dispatchRef.current(
-        assignmentsApi.util.invalidateTags([
-          { type: "Submissions", id: "LIST" },
-          { type: "Assignments", id: "LIST" },
-          ...(eventAssignId ? [{ type: "Submissions" as const, id: `MY_${eventAssignId}` }] : []),
-          ...(eventAssignId ? [{ type: "Assignments" as const, id: eventAssignId }] : []),
-        ])
-      );
-    };
-
     socket.on("room_updated", handleRoomUpdated);
     socket.on("user_room_updated", handleUserRoomUiEffects);
-    socket.on("assignment_submission_deleted", handleSubmissionDeletedGlobal);
-    socket.on("assignment_created", handleAssignmentEventGlobal);
-    socket.on("assignment_published", handleAssignmentEventGlobal);
-    socket.on("assignment_updated", handleAssignmentEventGlobal);
-    socket.on("assignment_deleted", handleAssignmentEventGlobal);
-    socket.on("assignment_submitted", handleAssignmentEventGlobal);
-    socket.on("assignment_graded", handleAssignmentEventGlobal);
 
     return () => {
       // Chỉ leave room khi thực sự rời (unmount hoặc roomId thay đổi)
@@ -313,13 +259,6 @@ export function useRoomUpdateListener(
       socket.off("connect", joinRoomSocket);
       socket.off("room_updated", handleRoomUpdated);
       socket.off("user_room_updated", handleUserRoomUiEffects);
-      socket.off("assignment_submission_deleted", handleSubmissionDeletedGlobal);
-      socket.off("assignment_created", handleAssignmentEventGlobal);
-      socket.off("assignment_published", handleAssignmentEventGlobal);
-      socket.off("assignment_updated", handleAssignmentEventGlobal);
-      socket.off("assignment_deleted", handleAssignmentEventGlobal);
-      socket.off("assignment_submitted", handleAssignmentEventGlobal);
-      socket.off("assignment_graded", handleAssignmentEventGlobal);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);

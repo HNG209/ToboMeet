@@ -145,56 +145,7 @@ export default function AssignmentDetail({
     refetchSubmissionRef.current = refetchSubmission;
   }, [refetchSubmission]);
 
-  // Realtime updates qua socket cho chấm điểm, hủy nộp và nộp bài
-  useEffect(() => {
-    if (!socket.connected) socket.connect();
-
-    const handleAssignmentGraded = (data: Record<string, unknown>) => {
-      const submission = data?.submission as Record<string, unknown> | undefined;
-      const eventAssignId = String(submission?.assignmentId || data?.assignmentId || "");
-      if ((eventAssignId === String(assignment._id) || String(data?.roomId) === String(assignment.roomId)) && refetchSubmissionRef.current) {
-        try {
-          refetchSubmissionRef.current();
-        } catch {
-          // intentionally empty – ignore refetch errors
-        }
-      }
-    };
-
-    const handleSubmissionDeleted = (data: Record<string, unknown>) => {
-      const submission = data?.submission as Record<string, unknown> | undefined;
-      const eventAssignId = String(data?.assignmentId || submission?.assignmentId || "");
-      if ((eventAssignId === String(assignment._id) || String(data?.roomId) === String(assignment.roomId)) && refetchSubmissionRef.current) {
-        try {
-          refetchSubmissionRef.current();
-        } catch {
-          // intentionally empty – ignore refetch errors
-        }
-      }
-    };
-
-    const handleAssignmentSubmitted = (data: Record<string, unknown>) => {
-      const submission = data?.submission as Record<string, unknown> | undefined;
-      const eventAssignId = String(submission?.assignmentId || data?.assignmentId || "");
-      if ((eventAssignId === String(assignment._id) || String(data?.roomId) === String(assignment.roomId)) && refetchSubmissionRef.current) {
-        try {
-          refetchSubmissionRef.current();
-        } catch {
-          // intentionally empty – ignore refetch errors
-        }
-      }
-    };
-
-    socket.on("assignment_graded", handleAssignmentGraded);
-    socket.on("assignment_submission_deleted", handleSubmissionDeleted);
-    socket.on("assignment_submitted", handleAssignmentSubmitted);
-
-    return () => {
-      socket.off("assignment_graded", handleAssignmentGraded);
-      socket.off("assignment_submission_deleted", handleSubmissionDeleted);
-      socket.off("assignment_submitted", handleAssignmentSubmitted);
-    };
-  }, [assignment._id, assignment.roomId]);
+  // Việc đồng bộ realtime nộp bài / chấm điểm / hủy bài nộp đã do `useAssignmentsSyncSocket` vá thẳng vào RTK Query cache (không refetch).
 
   const now = new Date();
   const deadline = new Date(assignment.deadline);

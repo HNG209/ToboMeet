@@ -89,50 +89,12 @@ export default function AssignmentDetailScreen() {
   useEffect(() => { refetchCommentsRef.current = refetchComments; }, [refetchComments]);
   useEffect(() => { isTeacherRef.current = isTeacher; }, [isTeacher]);
 
-  // Realtime Socket.IO Listeners
+  // Chỉ giữ lại UI side-effect khi bài tập đang xem bị xóa.
+  // Toàn bộ việc vá RTK Query cache do `useAssignmentsSyncSocket` đảm nhận, không refetch API.
   useEffect(() => {
-    const joinRoomSocket = () => {
-      if (targetRoomId) {
-        console.log("[MOBILE-SCREEN] [SOCKET] Emitting join_room for roomId:", targetRoomId);
-        socket.emit("join_room", targetRoomId);
-      }
-    };
-
-    const handleConnect = () => {
-      joinRoomSocket();
-      refetchDetailRef.current();
-    };
-
-    socket.on("connect", handleConnect);
-
-    if (socket.connected) {
-      joinRoomSocket();
-    } else {
-      socket.connect();
-    }
-
-    const handleAssignmentUpdated = (data: any) => {
-      const eventAssignId = String(data?.assignmentId || data?._id || data?.assignment?._id || "");
-      if (eventAssignId && eventAssignId === String(assignmentId)) {
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Assignments", id: "LIST" },
-            { type: "Assignments", id: eventAssignId },
-          ])
-        );
-        refetchDetailRef.current();
-      }
-    };
-
     const handleAssignmentDeleted = (data: any) => {
       const eventAssignId = String(data?.assignmentId || data?._id || "");
       if (eventAssignId && eventAssignId === String(assignmentId)) {
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Assignments", id: "LIST" },
-            { type: "Assignments", id: eventAssignId },
-          ])
-        );
         Alert.alert(t("room.notice"), t("assignments.deleted_notice"), [
           {
             text: "OK",
@@ -148,125 +110,13 @@ export default function AssignmentDetailScreen() {
       }
     };
 
-    const handleAssignmentSubmitted = (data: any) => {
-      const eventAssignId = String(data?.submission?.assignmentId || data?.assignmentId || "");
-      if (eventAssignId && eventAssignId === String(assignmentId)) {
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Submissions", id: "LIST" },
-            { type: "Submissions", id: `MY_${eventAssignId}` },
-            { type: "Assignments", id: "LIST" },
-            { type: "Assignments", id: eventAssignId },
-          ])
-        );
-        if (isTeacherRef.current) {
-          refetchSubmissionsRef.current();
-        } else {
-          refetchMySubmissionRef.current();
-        }
-      }
-    };
-
-    const handleSubmissionDeleted = (data: any) => {
-      console.log("[MOBILE-SCREEN] Received assignment_submission_deleted event:", data);
-      const eventAssignId = String(data?.assignmentId || data?.submission?.assignmentId || "");
-      if (eventAssignId && eventAssignId === String(assignmentId)) {
-        console.log("[MOBILE-SCREEN] [CACHE] Updating getMySubmission cache to null for assignment:", eventAssignId);
-        dispatch(
-          assignmentsApi.util.updateQueryData("getMySubmission", eventAssignId, (old: any) => {
-            if (!old) return null;
-            if (old.score !== undefined || old.feedback) {
-              return {
-                ...old,
-                attachments: [],
-                submittedAt: undefined,
-                submissionStatus: "not_submitted",
-              };
-            }
-            return null;
-          })
-        );
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Submissions", id: "LIST" },
-            { type: "Submissions", id: `MY_${eventAssignId}` },
-            { type: "Assignments", id: "LIST" },
-            { type: "Assignments", id: eventAssignId },
-          ])
-        );
-        if (isTeacherRef.current) {
-          refetchSubmissionsRef.current();
-        } else {
-          refetchMySubmissionRef.current();
-        }
-      }
-    };
-
-    const handleAssignmentGraded = (data: any) => {
-      const eventAssignId = String(data?.submission?.assignmentId || data?.assignmentId || "");
-      if (eventAssignId && eventAssignId === String(assignmentId)) {
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Submissions", id: "LIST" },
-            { type: "Submissions", id: `MY_${eventAssignId}` },
-            { type: "Assignments", id: "LIST" },
-            { type: "Assignments", id: eventAssignId },
-          ])
-        );
-        if (isTeacherRef.current) {
-          refetchSubmissionsRef.current();
-        } else {
-          refetchMySubmissionRef.current();
-        }
-      }
-    };
-
-    const handleCommentAdded = (data: any) => {
-      const eventAssignId = String(data?.assignmentId || "");
-      if (eventAssignId && eventAssignId === String(assignmentId)) {
-        refetchCommentsRef.current();
-      }
-    };
-
-    const handleCommentDeleted = (data: any) => {
-      const eventAssignId = String(data?.assignmentId || "");
-      if (eventAssignId && eventAssignId === String(assignmentId)) {
-        if (data.commentId) {
-          dispatch(
-            assignmentsApi.util.updateQueryData("getAssignmentComments", eventAssignId, (draft) => {
-              if (Array.isArray(draft)) {
-                return draft.filter((c: any) => c._id !== data.commentId);
-              }
-              return draft;
-            })
-          );
-        }
-        refetchCommentsRef.current();
-      }
-    };
-
-    socket.on("connect", handleConnect);
-    socket.on("assignment_updated", handleAssignmentUpdated);
     socket.on("assignment_deleted", handleAssignmentDeleted);
-    socket.on("assignment_published", handleAssignmentUpdated);
-    socket.on("assignment_submitted", handleAssignmentSubmitted);
-    socket.on("assignment_submission_deleted", handleSubmissionDeleted);
-    socket.on("assignment_graded", handleAssignmentGraded);
-    socket.on("assignment_comment_added", handleCommentAdded);
-    socket.on("assignment_comment_deleted", handleCommentDeleted);
 
     return () => {
-      socket.off("connect", handleConnect);
-      socket.off("assignment_updated", handleAssignmentUpdated);
       socket.off("assignment_deleted", handleAssignmentDeleted);
-      socket.off("assignment_published", handleAssignmentUpdated);
-      socket.off("assignment_submitted", handleAssignmentSubmitted);
-      socket.off("assignment_submission_deleted", handleSubmissionDeleted);
-      socket.off("assignment_graded", handleAssignmentGraded);
-      socket.off("assignment_comment_added", handleCommentAdded);
-      socket.off("assignment_comment_deleted", handleCommentDeleted);
     };
-  }, [assignmentId, targetRoomId, t]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assignmentId, t]);
 
   const handleSubmitAssignment = async (attachments: any[]) => {
     if (!assignmentId) return;

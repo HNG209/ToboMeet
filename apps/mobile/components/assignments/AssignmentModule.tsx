@@ -118,214 +118,36 @@ export default function AssignmentModule({
       }
     };
 
-    const handleConnect = () => {
-      joinRoomSocket();
-      refetch();
-    };
-
-    // Đăng ký connect handler TRƯỚC khi connect
-    socket.on("connect", handleConnect);
-
-    if (socket.connected) {
-      joinRoomSocket();
-    } else {
-      socket.connect();
-    }
-
-    const handleAssignmentCreated = (data: any) => {
-      if (String(data.roomId || data.assignment?.roomId || "") === String(roomId)) {
-        dispatch(assignmentsApi.util.invalidateTags([{ type: "Assignments", id: "LIST" }]));
-        refetch();
-      }
-    };
-
-    const handleAssignmentPublished = (data: any) => {
-      if (String(data.roomId || data.assignment?.roomId || "") === String(roomId)) {
-        dispatch(assignmentsApi.util.invalidateTags([{ type: "Assignments", id: "LIST" }]));
-        refetch();
-      }
-    };
-
+    // Chỉ giữ lại UI side-effect (đồng bộ selectedAssignment & đóng view khi bị xóa).
+    // Toàn bộ việc vá RTK Query cache do `useAssignmentsSyncSocket` đảm nhận, không refetch API.
     const handleAssignmentUpdated = (data: any) => {
-      if (String(data.roomId || data.assignment?.roomId || "") === String(roomId)) {
-        const eventAssignId = String(data.assignmentId || data.assignment?._id || data._id || "");
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Assignments", id: "LIST" },
-            ...(eventAssignId ? [{ type: "Assignments" as const, id: eventAssignId }] : []),
-          ])
-        );
-        refetch();
-        const cur = selectedAssignmentRef.current;
-        if (cur && eventAssignId && eventAssignId === String(cur._id)) {
-          setSelectedAssignment((prev) => prev ? { ...prev, ...(data.assignment || {}) } : null);
-        }
+      if (String(data.roomId || data.assignment?.roomId || "") !== String(roomId)) return;
+      const eventAssignId = String(data.assignmentId || data.assignment?._id || data._id || "");
+      const cur = selectedAssignmentRef.current;
+      if (cur && eventAssignId && eventAssignId === String(cur._id)) {
+        setSelectedAssignment((prev) => (prev ? { ...prev, ...(data.assignment || {}) } : null));
       }
     };
 
     const handleAssignmentDeleted = (data: any) => {
       const eventAssignId = String(data.assignmentId || data._id || "");
-      if (String(data.roomId || "") === String(roomId) || eventAssignId) {
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Assignments", id: "LIST" },
-            ...(eventAssignId ? [{ type: "Assignments" as const, id: eventAssignId }] : []),
-          ])
-        );
-        refetch();
-        const cur = selectedAssignmentRef.current;
-        if (cur && eventAssignId && String(cur._id) === eventAssignId) {
-          Alert.alert(t("room.notice"), t("assignments.deleted_notice"));
-          setSelectedAssignment(null);
-          setView("list");
-        }
-      }
-    };
-
-    const handleAssignmentSubmitted = (data: any) => {
-      if (String(data.roomId || data.submission?.roomId || "") === String(roomId)) {
-        const eventAssignId = String(data.submission?.assignmentId || data.assignmentId || "");
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Submissions", id: "LIST" },
-            ...(eventAssignId ? [{ type: "Submissions" as const, id: `MY_${eventAssignId}` }] : []),
-            { type: "Assignments", id: "LIST" },
-            ...(eventAssignId ? [{ type: "Assignments" as const, id: eventAssignId }] : []),
-          ])
-        );
-        refetch?.();
-        const cur = selectedAssignmentRef.current;
-        if (cur && eventAssignId && eventAssignId === String(cur._id)) {
-          if (isTeacherRef.current) {
-            try { refetchSubmissionsRef.current?.(); } catch (e) {}
-          } else {
-            try { refetchMySubmissionRef.current?.(); } catch (e) {}
-          }
-        }
-      }
-    };
-
-    const handleSubmissionDeleted = (data: any) => {
-      console.log("[MOBILE] Received assignment_submission_deleted event:", data);
-      const eventAssignId = String(data.assignmentId || data.submission?.assignmentId || "");
-      if (eventAssignId) {
-        console.log("[MOBILE] [CACHE] Updating getMySubmission cache to null for assignment:", eventAssignId);
-        dispatch(
-          assignmentsApi.util.updateQueryData("getMySubmission", eventAssignId, (old: any) => {
-            if (!old) return null;
-            if (old.score !== undefined || old.feedback) {
-              return {
-                ...old,
-                attachments: [],
-                submittedAt: undefined,
-                submissionStatus: "not_submitted",
-              };
-            }
-            return null;
-          })
-        );
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Submissions", id: "LIST" },
-            { type: "Submissions", id: `MY_${eventAssignId}` },
-            { type: "Assignments", id: "LIST" },
-            { type: "Assignments", id: eventAssignId },
-          ])
-        );
-      }
-      refetch?.();
-      // Chỉ refetch submission query nếu người dùng đang thực sự xem bài tập đó
-      if (selectedAssignmentRef.current) {
-        if (isTeacherRef.current) {
-          try { refetchSubmissionsRef.current?.(); } catch (e) {}
-        } else {
-          try { refetchMySubmissionRef.current?.(); } catch (e) {}
-        }
-      }
-    };
-
-    const handleAssignmentGraded = (data: any) => {
-      if (String(data.roomId || data.submission?.roomId || "") === String(roomId)) {
-        const eventAssignId = String(data.submission?.assignmentId || data.assignmentId || "");
-        dispatch(
-          assignmentsApi.util.invalidateTags([
-            { type: "Submissions", id: "LIST" },
-            ...(eventAssignId ? [{ type: "Submissions" as const, id: `MY_${eventAssignId}` }] : []),
-            { type: "Assignments", id: "LIST" },
-            ...(eventAssignId ? [{ type: "Assignments" as const, id: eventAssignId }] : []),
-          ])
-        );
-        refetch?.();
-        const cur = selectedAssignmentRef.current;
-        if (cur && eventAssignId && eventAssignId === String(cur._id)) {
-          if (isTeacherRef.current) {
-            try { refetchSubmissionsRef.current?.(); } catch (e) {}
-          } else {
-            try { refetchMySubmissionRef.current?.(); } catch (e) {}
-          }
-        }
-      }
-    };
-
-    const handleCommentAdded = (data: any) => {
-      const eventAssignId = String(data.assignmentId || "");
+      if (String(data.roomId || "") !== String(roomId) && !eventAssignId) return;
       const cur = selectedAssignmentRef.current;
-      if (cur && eventAssignId && eventAssignId === String(cur._id)) {
-        if (data.comment) {
-          dispatch(
-            assignmentsApi.util.updateQueryData("getAssignmentComments", eventAssignId, (draft) => {
-              if (Array.isArray(draft)) {
-                const exists = draft.some((c: any) => c._id === data.comment._id);
-                if (!exists) {
-                  draft.push(data.comment);
-                }
-              }
-            })
-          );
-        }
-        try { refetchCommentsRef.current?.(); } catch (e) {}
+      if (cur && eventAssignId && String(cur._id) === eventAssignId) {
+        Alert.alert(t("room.notice"), t("assignments.deleted_notice"));
+        setSelectedAssignment(null);
+        setView("list");
       }
     };
 
-    const handleCommentDeleted = (data: any) => {
-      const eventAssignId = String(data.assignmentId || "");
-      const cur = selectedAssignmentRef.current;
-      if (cur && eventAssignId && eventAssignId === String(cur._id)) {
-        if (data.commentId) {
-          dispatch(
-            assignmentsApi.util.updateQueryData("getAssignmentComments", eventAssignId, (draft) => {
-              if (Array.isArray(draft)) {
-                return draft.filter((c: any) => c._id !== data.commentId);
-              }
-              return draft;
-            })
-          );
-        }
-        try { refetchCommentsRef.current?.(); } catch (e) {}
-      }
-    };
-
-    socket.on("assignment_created", handleAssignmentCreated);
-    socket.on("assignment_published", handleAssignmentPublished);
     socket.on("assignment_updated", handleAssignmentUpdated);
+    socket.on("assignment_published", handleAssignmentUpdated);
     socket.on("assignment_deleted", handleAssignmentDeleted);
-    socket.on("assignment_submitted", handleAssignmentSubmitted);
-    socket.on("assignment_submission_deleted", handleSubmissionDeleted);
-    socket.on("assignment_graded", handleAssignmentGraded);
-    socket.on("assignment_comment_added", handleCommentAdded);
-    socket.on("assignment_comment_deleted", handleCommentDeleted);
 
     return () => {
-      socket.off("connect", handleConnect);
-      socket.off("assignment_created", handleAssignmentCreated);
-      socket.off("assignment_published", handleAssignmentPublished);
       socket.off("assignment_updated", handleAssignmentUpdated);
+      socket.off("assignment_published", handleAssignmentUpdated);
       socket.off("assignment_deleted", handleAssignmentDeleted);
-      socket.off("assignment_submitted", handleAssignmentSubmitted);
-      socket.off("assignment_submission_deleted", handleSubmissionDeleted);
-      socket.off("assignment_graded", handleAssignmentGraded);
-      socket.off("assignment_comment_added", handleCommentAdded);
-      socket.off("assignment_comment_deleted", handleCommentDeleted);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);

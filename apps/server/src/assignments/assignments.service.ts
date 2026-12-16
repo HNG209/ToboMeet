@@ -137,6 +137,146 @@ export class AssignmentsService {
   }
 
   /**
+   * Lấy danh sách userId của Owner và các Admin đang active trong phòng
+   */
+  private async getRoomAdminAndOwnerIds(roomId: string): Promise<string[]> {
+    const room = await this.roomModel
+      .findOne({ _id: roomId, isDeleted: { $ne: true } })
+      .select("ownerId members")
+      .lean()
+      .exec();
+    if (!room) return [];
+
+    const ids = new Set<string>();
+    if (room.ownerId) ids.add(room.ownerId.toString());
+    for (const m of room.members || []) {
+      if (
+        m.userId &&
+        m.status !== "removed" &&
+        m.status !== "left" &&
+        ["owner", "admin"].includes((m.role || "").toLowerCase())
+      ) {
+        ids.add(m.userId.toString());
+      }
+    }
+    return Array.from(ids);
+  }
+
+  /**
+   * Lấy danh sách userId có quyền xem một kênh cụ thể từ room đã load sẵn
+   */
+  private getChannelMemberIdsFromRoom(room: any, channelId?: string): string[] {
+    if (!room) return [];
+    const activeRoomMembers = new Set<string>(
+      (room.members || [])
+        .filter((m: any) => m.userId && m.status !== "removed" && m.status !== "left")
+        .map((m: any) => m.userId.toString()),
+    );
+    if (room.ownerId) activeRoomMembers.add(room.ownerId.toString());
+
+    if (!channelId) return Array.from(activeRoomMembers);
+
+    const channel = (room.channels || []).find(
+      (c: any) => c._id?.toString() === channelId && c.isDeleted !== true,
+    );
+    if (channel?.isPrivate) {
+      const ids = new Set<string>();
+      if (room.ownerId) ids.add(room.ownerId.toString());
+      for (const cm of channel.members || []) {
+        if (cm.userId && activeRoomMembers.has(cm.userId.toString())) {
+          ids.add(cm.userId.toString());
+        }
+      }
+      return Array.from(ids);
+    }
+
+    return Array.from(activeRoomMembers);
+  }
+
+  /**
+   * Lấy danh sách userId được phép nhận sự kiện của một assignment:
+   * - draft: chỉ người tạo (+ extraUserIds)
+   * - published: owner + admin phòng + người tạo + thành viên được giao (theo recipientType / channelIds)
+   */
+  private async getAssignmentRecipientUserIds(
+    assignment: {
+      roomId: string;
+      channelId?: string;
+      channelIds?: string[];
+      status?: string;
+      createdBy?: string;
+      recipientType?: string;
+      recipientMemberIds?: string[];
+    },
+    extraUserIds: string[] = [],
+  ): Promise<string[]> {
+    const ids = new Set<string>(extraUserIds.filter(Boolean));
+    if (assignment.createdBy) ids.add(assignment.createdBy.toString());
+
+    if (assignment.status === "draft") {
+      return Array.from(ids);
+    }
+
+    const room = await this.roomModel
+      .findOne({ _id: assignment.roomId, isDeleted: { $ne: true } })
+      .select("ownerId members channels")
+      .lean()
+      .exec();
+    if (!room) return Array.from(ids);
+
+    if (room.ownerId) ids.add(room.ownerId.toString());
+
+    const activeRoomMemberIds = new Set<string>();
+    if (room.ownerId) activeRoomMemberIds.add(room.ownerId.toString());
+
+    for (const m of room.members || []) {
+      if (m.userId && m.status !== "removed" && m.status !== "left") {
+        const uid = m.userId.toString();
+        activeRoomMemberIds.add(uid);
+        if (["owner", "admin"].includes((m.role || "").toLowerCase())) {
+          ids.add(uid);
+        }
+      }
+    }
+
+    if (
+      assignment.recipientType === "specific_members" ||
+      assignment.recipientType === "current_members"
+    ) {
+      for (const uid of assignment.recipientMemberIds || []) {
+        if (uid && activeRoomMemberIds.has(uid.toString())) {
+          ids.add(uid.toString());
+        }
+      }
+    } else {
+      const targetChannelIds = assignment.channelIds?.length
+        ? assignment.channelIds
+        : assignment.channelId
+          ? [assignment.channelId]
+          : [];
+      if (targetChannelIds.length === 0) {
+        activeRoomMemberIds.forEach((uid) => ids.add(uid));
+      } else {
+        for (const cId of targetChannelIds) {
+          for (const uid of this.getChannelMemberIdsFromRoom(room, cId)) {
+            ids.add(uid);
+          }
+        }
+      }
+    }
+
+    return Array.from(ids);
+  }
+
+  private serializeDoc<T extends { toObject?: () => any; _id?: any }>(doc: T): any {
+    const raw = doc?.toObject ? doc.toObject() : { ...doc };
+    if (raw?._id) raw._id = raw._id.toString();
+    if (raw?.assignmentId) raw.assignmentId = raw.assignmentId.toString();
+    if (raw?.submissionId) raw.submissionId = raw.submissionId.toString();
+    return raw;
+  }
+
+  /**
    * Tự động tạo hoặc đồng bộ bài đăng nhiệm vụ trên Bảng tin của các kênh được giao
    */
   private async syncAssignmentPosts(assignment: AssignmentDocument, authorId: string) {
@@ -150,7 +290,14 @@ export class AssignmentsService {
 
     const createdPosts: any[] = [];
     try {
-      const authorUser = await this.userModel.findOne({ supabaseId: authorId }).exec();
+      const [authorUser, room] = await Promise.all([
+        this.userModel.findOne({ supabaseId: authorId }).lean().exec(),
+        this.roomModel
+          .findOne({ _id: assignment.roomId, isDeleted: { $ne: true } })
+          .select("ownerId members channels")
+          .lean()
+          .exec(),
+      ]);
       const authorInfo = {
         userId: authorId,
         displayName: authorUser?.displayName || authorUser?.email?.split("@")[0] || "Người dùng ẩn danh",
@@ -170,10 +317,15 @@ export class AssignmentsService {
       const postsToDelete = existingPosts.filter((p) => !targetChannelSet.has(p.channelId));
       for (const p of postsToDelete) {
         await this.postModel.findByIdAndDelete(p._id);
-        this.appGateway.server.to(`room_${assignment.roomId}`).emit("post_deleted", { postId: p._id.toString() });
+        const channelRecipients = this.getChannelMemberIdsFromRoom(room, p.channelId);
+        this.appGateway.emitToUsersAsync(channelRecipients, "post_deleted", {
+          postId: p._id.toString(),
+          roomId: assignment.roomId,
+          channelId: p.channelId,
+        });
       }
 
-      // 2. Cập nhật các bài đăng ở kênh vẫn còn giữ
+      // 2. Cập nhật các bài đăng ở kênh vẫn còn giữ (chỉ gửi delta)
       const postsToUpdate = existingPosts.filter((p) => targetChannelSet.has(p.channelId));
       for (const p of postsToUpdate) {
         p.assignmentTitle = assignment.title || "";
@@ -182,15 +334,19 @@ export class AssignmentsService {
         p.recipientMemberIds = assignment.recipientMemberIds || [];
         await p.save();
 
-        const postWithAuthor = {
-          ...p.toObject(),
+        const channelRecipients = this.getChannelMemberIdsFromRoom(room, p.channelId);
+        this.appGateway.emitToUsersAsync(channelRecipients, "post_updated", {
           _id: p._id.toString(),
-          author: authorInfo,
-          commentsCount: 0,
-          reactionStats: [],
-          userReaction: null,
-        };
-        this.appGateway.server.to(`room_${assignment.roomId}`).emit("post_updated", postWithAuthor);
+          roomId: assignment.roomId,
+          channelId: p.channelId,
+          authorId: p.authorId,
+          isAssignment: true,
+          assignmentId: assignment._id.toString(),
+          assignmentTitle: p.assignmentTitle,
+          assignmentDeadline: p.assignmentDeadline,
+          recipientType: p.recipientType,
+          recipientMemberIds: p.recipientMemberIds,
+        });
       }
 
       // 3. Tạo bài đăng mới ở các kênh mới được chọn
@@ -221,7 +377,8 @@ export class AssignmentsService {
           userReaction: null,
         };
         createdPosts.push(postWithAuthor);
-        this.appGateway.server.to(`room_${assignment.roomId}`).emit("post_created", postWithAuthor);
+        const channelRecipients = this.getChannelMemberIdsFromRoom(room, cId);
+        this.appGateway.emitToUsersAsync(channelRecipients, "post_created", postWithAuthor);
       }
     } catch (err) {
       console.error("Lỗi khi đồng bộ bài đăng nhiệm vụ vào bảng tin:", err);
@@ -234,10 +391,22 @@ export class AssignmentsService {
    */
   private async deleteAssignmentPosts(assignmentId: string, roomId: string) {
     try {
-      const posts = await this.postModel.find({ assignmentId }).exec();
+      const [posts, room] = await Promise.all([
+        this.postModel.find({ assignmentId }).exec(),
+        this.roomModel
+          .findOne({ _id: roomId, isDeleted: { $ne: true } })
+          .select("ownerId members channels")
+          .lean()
+          .exec(),
+      ]);
       await this.postModel.deleteMany({ assignmentId });
       for (const p of posts) {
-        this.appGateway.server.to(`room_${roomId}`).emit("post_deleted", { postId: p._id.toString() });
+        const channelRecipients = this.getChannelMemberIdsFromRoom(room, p.channelId);
+        this.appGateway.emitToUsersAsync(channelRecipients, "post_deleted", {
+          postId: p._id.toString(),
+          roomId,
+          channelId: p.channelId,
+        });
       }
     } catch (err) {
       console.error("Lỗi khi xóa bài đăng nhiệm vụ trên bảng tin:", err);
@@ -293,14 +462,24 @@ export class AssignmentsService {
       createdBy: userId,
     });
     const saved = await assignment.save();
+    const serialized = this.serializeDoc(saved);
+    const assignmentPayload = {
+      roomId: String(saved.roomId),
+      channelId: String(saved.channelId || ""),
+      assignment: serialized,
+      assignmentId: String(saved._id),
+      _id: String(saved._id),
+    };
 
     if (saved.status === "published") {
-      this.assignmentsGateway.notifyAssignmentPublished(saved.roomId, saved.channelId, saved);
+      const recipients = await this.getAssignmentRecipientUserIds(saved, [userId]);
+      this.appGateway.emitToUsersAsync(recipients, "assignment_published", assignmentPayload);
+      this.appGateway.emitToUsersAsync(recipients, "calendar_event_created", serialized);
       const createdPosts = await this.syncAssignmentPosts(saved, userId);
-      this.appGateway.server.emit("calendar_event_created", saved);
       this.emitAssignmentCreatedNotification(saved, userId, createdPosts?.[0]);
     } else {
-      this.assignmentsGateway.notifyAssignmentCreated(saved.roomId, saved.channelId, saved);
+      // Bản nháp chỉ đồng bộ tới các thiết bị của chính người tạo
+      this.appGateway.emitToUsersAsync([userId], "assignment_created", assignmentPayload);
     }
     return saved;
   }
@@ -321,6 +500,9 @@ export class AssignmentsService {
     }
 
     const wasDraft = assignment.status === "draft";
+    const previousRecipients = wasDraft
+      ? [assignment.createdBy]
+      : await this.getAssignmentRecipientUserIds(assignment, [userId]);
     Object.assign(assignment, updateDto);
 
     // Nếu chuyển sang published hoặc update khi published: validate bắt buộc
@@ -359,19 +541,34 @@ export class AssignmentsService {
     }
 
     const saved = await assignment.save();
+    const serialized = this.serializeDoc(saved);
+    const assignmentPayload = {
+      roomId: String(saved.roomId),
+      channelId: String(saved.channelId || ""),
+      assignment: serialized,
+      assignmentId: String(saved._id),
+      _id: String(saved._id),
+    };
 
     if (wasDraft && saved.status === "published") {
-      this.assignmentsGateway.notifyAssignmentPublished(saved.roomId, saved.channelId, saved);
+      const recipients = await this.getAssignmentRecipientUserIds(saved, [userId]);
+      this.appGateway.emitToUsersAsync(recipients, "assignment_published", assignmentPayload);
+      this.appGateway.emitToUsersAsync(recipients, "calendar_event_created", serialized);
       const createdPosts = await this.syncAssignmentPosts(saved, userId);
       this.emitAssignmentCreatedNotification(saved, userId, createdPosts?.[0]);
     } else {
-      this.assignmentsGateway.notifyAssignmentUpdated(saved.roomId, saved.channelId, saved);
+      const currentRecipients = await this.getAssignmentRecipientUserIds(saved, [userId]);
+      const allRecipients = Array.from(new Set([...previousRecipients, ...currentRecipients]));
+      this.appGateway.emitToUsersAsync(allRecipients, "assignment_updated", assignmentPayload);
       if (saved.status === "published") {
         await this.syncAssignmentPosts(saved, assignment.createdBy || userId);
+        this.appGateway.emitToUsersAsync(allRecipients, "calendar_event_updated", serialized);
       } else if (saved.status === "draft") {
         await this.deleteAssignmentPosts(saved._id.toString(), saved.roomId);
+        this.appGateway.emitToUsersAsync(previousRecipients, "calendar_event_deleted", {
+          eventId: `assignment_${saved._id.toString()}`,
+        });
       }
-      this.appGateway.server.emit("calendar_event_updated", saved);
     }
     return saved;
   }
@@ -419,11 +616,20 @@ export class AssignmentsService {
       throw new ForbiddenException("You do not have permission to delete this draft");
     }
 
+    const recipients = await this.getAssignmentRecipientUserIds(assignment, [userId]);
     await this.assignmentModel.findByIdAndDelete(id);
     await this.submissionModel.deleteMany({ assignmentId: id });
     await this.deleteAssignmentPosts(id, assignment.roomId);
-    this.assignmentsGateway.notifyAssignmentDeleted(assignment.roomId, assignment.channelId, id);
-    this.appGateway.server.emit("calendar_event_deleted", { eventId: `assignment_${id}` });
+
+    this.appGateway.emitToUsersAsync(recipients, "assignment_deleted", {
+      roomId: String(assignment.roomId),
+      channelId: String(assignment.channelId || ""),
+      assignmentId: String(id),
+      _id: String(id),
+    });
+    this.appGateway.emitToUsersAsync(recipients, "calendar_event_deleted", {
+      eventId: `assignment_${id}`,
+    });
     return { success: true };
   }
 
@@ -643,7 +849,18 @@ export class AssignmentsService {
       submission = await submission.save();
     }
 
-    this.assignmentsGateway.notifyAssignmentSubmitted(assignment.roomId, assignment.channelId, submission);
+    const teachers = await this.getRoomAdminAndOwnerIds(assignment.roomId);
+    this.appGateway.emitToUsersAsync(
+      [userId, ...teachers],
+      "assignment_submitted",
+      {
+        roomId: String(assignment.roomId),
+        channelId: String(assignment.channelId || ""),
+        assignmentId: String(assignmentId),
+        studentId: String(userId),
+        submission: this.serializeDoc(submission),
+      },
+    );
     return submission;
   }
 
@@ -707,7 +924,18 @@ export class AssignmentsService {
     submission.gradedAt = new Date();
 
     const saved = await submission.save();
-    this.assignmentsGateway.notifyAssignmentGradingUpdated(submission.roomId, submission.channelId, submission.studentId, saved);
+    const teachers = await this.getRoomAdminAndOwnerIds(submission.roomId);
+    this.appGateway.emitToUsersAsync(
+      [submission.studentId, userId, ...teachers],
+      "assignment_graded",
+      {
+        roomId: String(submission.roomId),
+        channelId: String(submission.channelId || ""),
+        studentId: String(submission.studentId),
+        assignmentId: String(submission.assignmentId),
+        submission: this.serializeDoc(saved),
+      },
+    );
     return saved;
   }
 
@@ -751,7 +979,18 @@ export class AssignmentsService {
     }
 
     const saved = await submission.save();
-    this.assignmentsGateway.notifyAssignmentGradingUpdated(submission.roomId, submission.channelId, submission.studentId, saved);
+    const teachers = await this.getRoomAdminAndOwnerIds(submission.roomId);
+    this.appGateway.emitToUsersAsync(
+      [submission.studentId, userId, ...teachers],
+      "assignment_graded",
+      {
+        roomId: String(submission.roomId),
+        channelId: String(submission.channelId || ""),
+        studentId: String(submission.studentId),
+        assignmentId: String(submission.assignmentId),
+        submission: this.serializeDoc(saved),
+      },
+    );
     return saved;
   }
 
@@ -773,27 +1012,29 @@ export class AssignmentsService {
       throw new NotFoundException("Submission not found");
     }
 
+    let preservedSubmission: any = null;
     if (submission.score !== undefined || submission.feedback) {
       submission.attachments = [];
       submission.submittedAt = undefined as any;
       submission.submissionStatus = "not_submitted";
       await submission.save();
-      console.log(
-        `[BACKEND] Submission ${submission._id} reset to not_submitted (preserved score/feedback) for assignment ${assignmentId} student ${userId}`
-      );
+      preservedSubmission = this.serializeDoc(submission);
     } else {
       await this.submissionModel.deleteOne({ _id: submission._id });
-      console.log(
-        `[BACKEND] DB deleted submission ${submission._id} for assignment ${assignmentId} student ${userId}`
-      );
     }
 
-    this.assignmentsGateway.notifySubmissionDeleted(
-      submission.roomId,
-      submission.channelId,
-      assignmentId,
-      submission._id.toString(),
-      userId
+    const teachers = await this.getRoomAdminAndOwnerIds(submission.roomId);
+    this.appGateway.emitToUsersAsync(
+      [userId, ...teachers],
+      "assignment_submission_deleted",
+      {
+        roomId: String(submission.roomId),
+        channelId: String(submission.channelId || ""),
+        assignmentId: String(assignmentId),
+        submissionId: submission._id.toString(),
+        studentId: String(userId),
+        preservedSubmission,
+      },
     );
     return { success: true };
   }
@@ -873,8 +1114,18 @@ export class AssignmentsService {
 
     const saved = await comment.save();
 
-    // Phát socket realtime
-    this.assignmentsGateway.notifyCommentAdded(assignment.roomId, assignmentId, saved);
+    // Chỉ gửi bình luận tới chủ luồng (memberId), tác giả và các quản trị phòng (bất đồng bộ qua userId)
+    const teachers = await this.getRoomAdminAndOwnerIds(assignment.roomId);
+    this.appGateway.emitToUsersAsync(
+      [memberId, userId, ...teachers],
+      "assignment_comment_added",
+      {
+        roomId: String(assignment.roomId),
+        assignmentId: String(assignmentId),
+        memberId: String(memberId),
+        comment: this.serializeDoc(saved),
+      },
+    );
 
     return saved;
   }
@@ -945,8 +1196,18 @@ export class AssignmentsService {
 
     await this.commentModel.findByIdAndDelete(commentId);
 
-    // Phát socket realtime
-    this.assignmentsGateway.notifyCommentDeleted(comment.roomId, assignmentId, commentId);
+    const threadMemberId = comment.memberId || comment.userId;
+    const teachers = await this.getRoomAdminAndOwnerIds(comment.roomId);
+    this.appGateway.emitToUsersAsync(
+      [threadMemberId, userId, ...teachers],
+      "assignment_comment_deleted",
+      {
+        roomId: String(comment.roomId),
+        assignmentId: String(assignmentId),
+        memberId: String(threadMemberId),
+        commentId: String(commentId),
+      },
+    );
 
     return { success: true, commentId };
   }
@@ -1416,11 +1677,17 @@ export class AssignmentsService {
     }
 
     const saved = await submission.save();
-
-    this.assignmentsGateway.notifyAssignmentSubmitted(
-      assignment.roomId,
-      assignment.channelId || "",
-      saved,
+    const teachers = await this.getRoomAdminAndOwnerIds(assignment.roomId);
+    this.appGateway.emitToUsersAsync(
+      [userId, ...teachers],
+      "assignment_submitted",
+      {
+        roomId: String(assignment.roomId),
+        channelId: String(assignment.channelId || ""),
+        assignmentId: String(assignmentId),
+        studentId: String(userId),
+        submission: this.serializeDoc(saved),
+      },
     );
 
     return {
@@ -1474,11 +1741,17 @@ export class AssignmentsService {
     submission.gradedAt = new Date();
 
     const saved = await submission.save();
-    this.assignmentsGateway.notifyAssignmentGradingUpdated(
-      submission.roomId,
-      submission.channelId,
-      studentId,
-      saved,
+    const teachers = await this.getRoomAdminAndOwnerIds(submission.roomId);
+    this.appGateway.emitToUsersAsync(
+      [studentId, userId, ...teachers],
+      "assignment_graded",
+      {
+        roomId: String(submission.roomId),
+        channelId: String(submission.channelId || ""),
+        studentId: String(studentId),
+        assignmentId: String(assignmentId),
+        submission: this.serializeDoc(saved),
+      },
     );
 
     return saved;

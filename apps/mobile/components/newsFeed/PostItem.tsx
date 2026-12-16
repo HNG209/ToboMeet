@@ -178,11 +178,6 @@ export default function PostItem({
               <Text className="font-bold text-slate-800 text-base">
                 {post.author?.displayName || "Người dùng"}
               </Text>
-              {post.author?.role === "owner" && (
-                <View className="bg-amber-100 px-2 py-0.5 rounded-full">
-                  <Text className="text-[10px] font-bold text-amber-700">{t("news_feed.owner")}</Text>
-                </View>
-              )}
             </View>
             <Text className="text-xs text-slate-400 mt-0.5">
               {formatTimeAgo(post.createdAt)}
