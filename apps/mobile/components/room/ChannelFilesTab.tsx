@@ -184,7 +184,6 @@ export default function ChannelFilesTab({
       }).unwrap();
 
       Alert.alert(t("room.success", { defaultValue: "Thành công" }), t("files.success_upload"));
-      refetch();
     } catch (err) {
       const errorObj = err as { data?: { message?: string }; message?: string };
       Alert.alert(t("room.error", { defaultValue: "Lỗi" }), errorObj?.data?.message || errorObj?.message || t("files.error_upload_failed"));
@@ -207,7 +206,6 @@ export default function ChannelFilesTab({
       }).unwrap();
       setIsCreateFolderModalOpen(false);
       setNewFolderName("");
-      refetch();
       Alert.alert(t("room.success", { defaultValue: "Thành công" }), t("files.success_create_folder"));
     } catch (err) {
       const errorObj = err as { data?: { message?: string }; message?: string };
@@ -275,7 +273,6 @@ export default function ChannelFilesTab({
       }).unwrap();
 
       Alert.alert(t("room.success", { defaultValue: "Thành công" }), t("files.success_upload_general"));
-      refetch();
     } catch (err) {
       const errorObj = err as { data?: { message?: string }; message?: string };
       Alert.alert(t("room.error", { defaultValue: "Lỗi" }), errorObj?.data?.message || errorObj?.message || t("files.error_upload_general_failed"));
@@ -476,7 +473,6 @@ export default function ChannelFilesTab({
       }).unwrap();
       setShowRenameModal(false);
       setShowMenuModal(false);
-      refetch();
       Alert.alert(t("room.success", { defaultValue: "Thành công" }), t("files.success_rename"));
     } catch (err) {
       const errorObj = err as { data?: { message?: string }; message?: string };
@@ -498,7 +494,6 @@ export default function ChannelFilesTab({
             try {
               await deleteFile({ fileId: file._id, channelId }).unwrap();
               setShowMenuModal(false);
-              refetch();
               Alert.alert(t("room.success", { defaultValue: "Thành công" }), t("files.success_delete"));
             } catch (err) {
               const errorObj = err as { data?: { message?: string }; message?: string };

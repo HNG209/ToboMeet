@@ -13,7 +13,7 @@ import { User, UserDocument } from "../users/schemas/user.schema";
 import { ChannelFile, ChannelFileDocument } from "./schemas/channel-file.schema";
 import { UserPinnedFile, UserPinnedFileDocument } from "./schemas/user-pinned-file.schema";
 import { R2StorageService } from "../r2-storage/r2-storage.service";
-import { RoomsGateway } from "../rooms/rooms.gateway";
+import { AppGateway } from "../core/gateways/app.gateway";
 import { CreateFileMetaDto } from "./dto/channel-files.dto";
 import type * as archiver from "archiver";
 import { normalizeRole } from "../rooms/helpers/room-role.helper";
@@ -30,8 +30,39 @@ export class ChannelFilesService {
     @InjectModel(UserPinnedFile.name)
     private readonly userPinnedFileModel: Model<UserPinnedFileDocument>,
     private readonly r2StorageService: R2StorageService,
-    private readonly roomsGateway: RoomsGateway,
+    private readonly appGateway: AppGateway,
   ) {}
+
+  /**
+   * Lấy danh sách tất cả userId đang hoạt động có quyền truy cập kênh (bao gồm người thao tác
+   * để đồng bộ tức thì sang các thiết bị khác của chính họ).
+   */
+  private getChannelRecipientUserIds(room: RoomDocument, channel: any): string[] {
+    const activeRoomMemberIds = new Set<string>(
+      (room.members || [])
+        .filter(
+          (m) =>
+            m.userId && m.status !== "removed" && m.status !== "left",
+        )
+        .map((m) => m.userId),
+    );
+    if (room.ownerId) {
+      activeRoomMemberIds.add(room.ownerId);
+    }
+
+    if (channel?.isPrivate) {
+      const channelMemberIds = new Set<string>();
+      if (room.ownerId) channelMemberIds.add(room.ownerId);
+      for (const cm of channel.members || []) {
+        if (cm.userId && activeRoomMemberIds.has(cm.userId)) {
+          channelMemberIds.add(cm.userId);
+        }
+      }
+      return Array.from(channelMemberIds);
+    }
+
+    return Array.from(activeRoomMemberIds);
+  }
 
   /**
    * Kiểm tra user có thuộc room & channel (bao gồm Private Channel check)
@@ -40,7 +71,7 @@ export class ChannelFilesService {
     userId: string,
     roomId: string,
     channelId: string,
-  ): Promise<RoomDocument> {
+  ): Promise<{ room: RoomDocument; channel: any }> {
     const room = await this.roomModel.findOne({
       _id: roomId,
       isDeleted: { $ne: true },
@@ -86,7 +117,7 @@ export class ChannelFilesService {
       }
     }
 
-    return room;
+    return { room, channel };
   }
 
   /**
@@ -132,7 +163,7 @@ export class ChannelFilesService {
     channelId: string,
     originalFileName: string,
   ) {
-    const room = await this.assertChannelAccess(userId, roomId, channelId);
+    const { room } = await this.assertChannelAccess(userId, roomId, channelId);
     this.assertCanManageFiles(room, channelId, userId);
 
     const now = new Date();
@@ -164,7 +195,7 @@ export class ChannelFilesService {
    * Lưu Metadata của File sau khi upload thành công (Owner / Admin)
    */
   async saveFileMeta(userId: string, dto: CreateFileMetaDto) {
-    const room = await this.assertChannelAccess(
+    const { room, channel } = await this.assertChannelAccess(
       userId,
       dto.roomId,
       dto.channelId,
@@ -192,10 +223,23 @@ export class ChannelFilesService {
       isDeleted: false,
     });
 
-    const result = newFile.toObject();
+    const result = {
+      ...newFile.toObject(),
+      _id: newFile._id.toString(),
+      isPinned: false,
+    };
 
-    // Emit Realtime socket event to all room members
-    this.roomsGateway.notifyFileUploaded(dto.roomId, dto.channelId, result);
+    // Phát sự kiện bất đồng bộ qua userId cho toàn bộ thành viên kênh (kể cả ngoài phòng & thiết bị khác)
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(
+      recipientUserIds,
+      "channel_file_uploaded",
+      {
+        roomId: dto.roomId,
+        channelId: dto.channelId,
+        file: result,
+      },
+    );
 
     return result;
   }
@@ -246,7 +290,7 @@ export class ChannelFilesService {
       throw new NotFoundException("Tệp không tồn tại");
     }
 
-    const room = await this.assertChannelAccess(
+    const { room, channel } = await this.assertChannelAccess(
       userId,
       file.roomId,
       file.channelId,
@@ -256,12 +300,17 @@ export class ChannelFilesService {
     file.fileName = newName.trim();
     await file.save();
 
-    // Socket notification
-    this.roomsGateway.notifyFileRenamed(
-      file.roomId,
-      file.channelId,
-      fileId,
-      file.fileName,
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(
+      recipientUserIds,
+      "channel_file_renamed",
+      {
+        roomId: file.roomId,
+        channelId: file.channelId,
+        fileId: file._id.toString(),
+        newName: file.fileName,
+        updatedAt: (file as any).updatedAt || new Date().toISOString(),
+      },
     );
 
     return file.toObject();
@@ -276,21 +325,39 @@ export class ChannelFilesService {
       throw new NotFoundException("Tệp không tồn tại");
     }
 
-    const room = await this.assertChannelAccess(
+    const { room, channel } = await this.assertChannelAccess(
       userId,
       file.roomId,
       file.channelId,
     );
     this.assertCanManageFiles(room, file.channelId, userId);
 
-    await this.recursivelyDelete(file);
+    const deletedFileIds: string[] = [];
+    await this.recursivelyDelete(file, deletedFileIds);
+
+    // Gửi 1 sự kiện delta duy nhất chứa toàn bộ danh sách file/folder con đã bị xóa
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(
+      recipientUserIds,
+      "channel_file_deleted",
+      {
+        roomId: file.roomId,
+        channelId: file.channelId,
+        fileId: file._id.toString(),
+        deletedFileIds,
+      },
+    );
 
     return { success: true };
   }
 
-  private async recursivelyDelete(file: ChannelFileDocument) {
+  private async recursivelyDelete(
+    file: ChannelFileDocument,
+    deletedFileIds: string[],
+  ) {
     file.isDeleted = true;
     await file.save();
+    deletedFileIds.push(file._id.toString());
 
     if (!file.isFolder) {
       if (file.storagePath) {
@@ -306,14 +373,12 @@ export class ChannelFilesService {
         isDeleted: { $ne: true },
       });
       for (const child of children) {
-        await this.recursivelyDelete(child);
+        await this.recursivelyDelete(child, deletedFileIds);
       }
     }
 
     // Tự động xóa trạng thái ghim của tệp này (nếu có)
     await this.userPinnedFileModel.deleteMany({ fileId: file._id });
-
-    this.roomsGateway.notifyFileDeleted(file.roomId, file.channelId, file._id.toString());
   }
 
   /**
@@ -440,20 +505,24 @@ export class ChannelFilesService {
     }
 
     // Tạo bản ghi ghim
-    await this.userPinnedFileModel.create({
+    const createdPin = await this.userPinnedFileModel.create({
       userId,
       fileId: file._id,
       roomId: file.roomId,
       channelId: file.channelId,
     });
 
-    // Kích hoạt notify socket realtime
-    this.roomsGateway.notifyFilePinned(
-      file.roomId,
-      file.channelId,
-      file._id.toString(),
+    // Ghim là trạng thái riêng của từng user -> chỉ đồng bộ bất đồng bộ qua userId tới các thiết bị của chính user đó
+    this.appGateway.emitToUsersAsync([userId], "channel_file_pinned", {
+      roomId: file.roomId,
+      channelId: file.channelId,
+      fileId: file._id.toString(),
       userId,
-    );
+      isPinned: true,
+      pinnedAt:
+        (createdPin as unknown as { createdAt?: Date }).createdAt?.toISOString() ||
+        new Date().toISOString(),
+    });
 
     return { success: true };
   }
@@ -474,13 +543,14 @@ export class ChannelFilesService {
       fileId: file._id,
     });
 
-    // Kích hoạt notify socket realtime
-    this.roomsGateway.notifyFileUnpinned(
-      file.roomId,
-      file.channelId,
-      file._id.toString(),
+    // Đồng bộ bỏ ghim bất đồng bộ qua userId tới các thiết bị của chính user đó
+    this.appGateway.emitToUsersAsync([userId], "channel_file_unpinned", {
+      roomId: file.roomId,
+      channelId: file.channelId,
+      fileId: file._id.toString(),
       userId,
-    );
+      isPinned: false,
+    });
 
     return { success: true };
   }

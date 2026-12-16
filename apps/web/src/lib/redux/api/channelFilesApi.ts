@@ -46,9 +46,6 @@ export const channelFilesApi = baseApi.injectEndpoints({
         method: "POST",
         data: body,
       }),
-      invalidatesTags: (_result, _error, { channelId }) => [
-        { type: "ChannelFile", id: channelId },
-      ],
     }),
 
     renameFile: builder.mutation<
@@ -60,9 +57,6 @@ export const channelFilesApi = baseApi.injectEndpoints({
         method: "PATCH",
         data: { newName },
       }),
-      invalidatesTags: (_result, _error, { channelId }) => [
-        { type: "ChannelFile", id: channelId },
-      ],
     }),
 
     deleteFile: builder.mutation<
@@ -73,9 +67,6 @@ export const channelFilesApi = baseApi.injectEndpoints({
         url: `/channel-files/${fileId}`,
         method: "DELETE",
       }),
-      invalidatesTags: (_result, _error, { channelId }) => [
-        { type: "ChannelFile", id: channelId },
-      ],
     }),
 
     getDownloadUrl: builder.query<
@@ -96,9 +87,6 @@ export const channelFilesApi = baseApi.injectEndpoints({
         url: `/channel-files/${fileId}/pin`,
         method: "POST",
       }),
-      invalidatesTags: (_result, _error, { channelId }) => [
-        { type: "ChannelFile", id: channelId },
-      ],
     }),
 
     unpinFile: builder.mutation<
@@ -109,9 +97,6 @@ export const channelFilesApi = baseApi.injectEndpoints({
         url: `/channel-files/${fileId}/pin`,
         method: "DELETE",
       }),
-      invalidatesTags: (_result, _error, { channelId }) => [
-        { type: "ChannelFile", id: channelId },
-      ],
     }),
   }),
   overrideExisting: true,

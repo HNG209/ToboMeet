@@ -7,7 +7,6 @@ import { useTranslations } from "next-intl";
 import { useRoomCacheManager } from "../useRoomCacheManager";
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "@/lib/redux/store";
-import { channelFilesApi } from "@/lib/redux/api/channelFilesApi";
 import { assignmentsApi } from "@/lib/redux/api/assignmentsApi";
 
 interface UseRoomUpdateListenerOptions {
@@ -244,20 +243,6 @@ export function useRoomUpdateListener(
         case "channel_renamed":
           invalidateRoomRef.current(data.roomId);
           invalidateRoomListRef.current();
-          break;
-
-        case "channel_file_uploaded":
-        case "channel_file_renamed":
-        case "channel_file_deleted":
-        case "channel_file_pinned":
-        case "channel_file_unpinned":
-          if (data.channelId) {
-            dispatchRef.current(
-              channelFilesApi.util.invalidateTags([
-                { type: "ChannelFile", id: data.channelId },
-              ])
-            );
-          }
           break;
 
         default:

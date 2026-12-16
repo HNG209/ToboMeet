@@ -8,7 +8,6 @@ import { socket } from "../../lib/socket";
 import { toast } from "../../lib/toast";
 import { useDispatch } from "react-redux";
 import { AppDispatch } from "../../lib/redux/store";
-import { channelFilesApi } from "../../lib/redux/api/channelFilesApi";
 import { assignmentsApi } from "../../lib/redux/api/assignmentsApi";
 
 interface UseRoomUpdateListenerOptions {
@@ -252,20 +251,6 @@ export function useRoomUpdateListener(
               options.onUserLeftChannel(data.channelId);
             }
             toast.success("Bạn đã rời khỏi kênh thành công.");
-          }
-          break;
-
-        case "channel_file_uploaded":
-        case "channel_file_renamed":
-        case "channel_file_deleted":
-        case "channel_file_pinned":
-        case "channel_file_unpinned":
-          if (data.channelId) {
-            dispatch(
-              channelFilesApi.util.invalidateTags([
-                { type: "ChannelFile", id: data.channelId },
-              ])
-            );
           }
           break;
 
