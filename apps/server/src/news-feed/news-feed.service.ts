@@ -14,7 +14,7 @@ import {
   CalendarEvent,
   CalendarEventDocument,
 } from "../calendar/schemas/calendar-event.schema";
-import { MeetingsGateway } from "../meetings/meetings.gateway";
+import { AppGateway } from "../core/gateways/app.gateway";
 import { R2StorageService } from "../r2-storage/r2-storage.service";
 import { CreatePostDto } from "./dto/create-post.dto";
 import { CreateCommentDto } from "./dto/create-comment.dto";
@@ -71,10 +71,38 @@ export class NewsFeedService {
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     @InjectModel(CalendarEvent.name)
     private readonly calendarEventModel: Model<CalendarEventDocument>,
-    private readonly meetingsGateway: MeetingsGateway,
+    private readonly appGateway: AppGateway,
     private readonly r2StorageService: R2StorageService,
     private readonly eventEmitter: EventEmitter2,
   ) {}
+
+  /**
+   * Lấy danh sách tất cả userId (active) được phép xem kênh (bao gồm cả người thao tác
+   * để đồng bộ tức thì sang các thiết bị khác của chính họ).
+   */
+  private getChannelRecipientUserIds(room: RoomDocument, channel: any): string[] {
+    const activeRoomMemberIds = new Set<string>(
+      (room.members || [])
+        .filter((m) => m.status === "active" && m.userId)
+        .map((m) => m.userId),
+    );
+    if (room.ownerId) {
+      activeRoomMemberIds.add(room.ownerId);
+    }
+
+    if (channel?.isPrivate) {
+      const channelMemberIds = new Set<string>();
+      if (room.ownerId) channelMemberIds.add(room.ownerId);
+      for (const cm of channel.members || []) {
+        if (cm.userId && activeRoomMemberIds.has(cm.userId)) {
+          channelMemberIds.add(cm.userId);
+        }
+      }
+      return Array.from(channelMemberIds);
+    }
+
+    return Array.from(activeRoomMemberIds);
+  }
 
   private getReactionStatsAndUserReaction(
     reactionsArray: PostReaction[],
@@ -125,7 +153,7 @@ export class NewsFeedService {
       throw new ForbiddenException("Bạn không phải thành viên của phòng này");
     }
 
-    return { room, member, allowedUserIds };
+    return { room, member, allowedUserIds, userDoc };
   }
 
   private async checkChannelAccess(
@@ -133,10 +161,8 @@ export class NewsFeedService {
     channelId: string,
     userId: string,
   ) {
-    const { room, member, allowedUserIds } = await this.checkRoomMember(
-      roomId,
-      userId,
-    );
+    const { room, member, allowedUserIds, userDoc } =
+      await this.checkRoomMember(roomId, userId);
 
     const channel = room.channels.find(
       (c) => c._id?.toString() === channelId && c.isDeleted !== true,
@@ -146,7 +172,7 @@ export class NewsFeedService {
     }
 
     if (allowedUserIds.has(room.ownerId)) {
-      return { room, member, channel };
+      return { room, member, channel, userDoc };
     }
 
     if (channel.isPrivate) {
@@ -161,7 +187,7 @@ export class NewsFeedService {
       }
     }
 
-    return { room, member, channel };
+    return { room, member, channel, userDoc };
   }
 
   /**
@@ -364,19 +390,23 @@ export class NewsFeedService {
       isEdited: false,
     });
 
-    const populated = (await this.populateAuthors([post], dto.roomId))[0];
+    const populated = (await this.populateAuthors([post], room))[0];
     const postWithCount = {
       ...populated,
+      _id: post._id.toString(),
       commentsCount: 0,
       reactionStats: [],
       userReaction: null,
     } as Partial<PopulatedPost>;
     delete postWithCount.reactions;
 
-    // Phát sự kiện Realtime Socket.io cho tất cả thành viên trong phòng
-    this.meetingsGateway.server
-      .to(`room_${dto.roomId}`)
-      .emit("post_created", postWithCount);
+    // Phát sự kiện bất đồng bộ qua userId cho tất cả thành viên trong kênh (kể cả ngoài phòng & thiết bị khác)
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(
+      recipientUserIds,
+      "post_created",
+      postWithCount,
+    );
 
     // Gửi thông báo bất đồng bộ cho NotificationService xử lý (không làm chậm luồng chính)
     try {
@@ -428,7 +458,11 @@ export class NewsFeedService {
       throw new NotFoundException("Bài viết không tồn tại");
     }
 
-    await this.checkChannelAccess(post.roomId, post.channelId, userId);
+    const { room, channel } = await this.checkChannelAccess(
+      post.roomId,
+      post.channelId,
+      userId,
+    );
 
     if (post.authorId !== userId) {
       throw new ForbiddenException("Bạn không có quyền chỉnh sửa bài viết này");
@@ -447,7 +481,7 @@ export class NewsFeedService {
     post.isEdited = true;
     await post.save();
 
-    const populated = (await this.populateAuthors([post], post.roomId))[0];
+    const populated = (await this.populateAuthors([post], room))[0];
     const commentCount = await this.commentModel.countDocuments({
       postId: post._id,
     });
@@ -455,15 +489,24 @@ export class NewsFeedService {
       this.getReactionStatsAndUserReaction(post.reactions || [], userId);
     const postWithCount = {
       ...populated,
+      _id: post._id.toString(),
       commentsCount: commentCount,
       reactionStats,
       userReaction,
     } as Partial<PopulatedPost>;
     delete postWithCount.reactions;
 
-    this.meetingsGateway.server
-      .to(`room_${post.roomId}`)
-      .emit("post_updated", postWithCount);
+    // Chỉ gửi phần delta đã thay đổi để không ghi đè userReaction của người dùng khác
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(recipientUserIds, "post_updated", {
+      _id: post._id.toString(),
+      roomId: post.roomId,
+      channelId: post.channelId,
+      content: post.content,
+      attachments: post.attachments,
+      isEdited: true,
+      updatedAt: (post as any).updatedAt || new Date().toISOString(),
+    });
 
     return postWithCount;
   }
@@ -477,7 +520,7 @@ export class NewsFeedService {
       throw new NotFoundException("Bài viết không tồn tại");
     }
 
-    const { member } = await this.checkChannelAccess(
+    const { room, member, channel } = await this.checkChannelAccess(
       post.roomId,
       post.channelId,
       userId,
@@ -492,9 +535,12 @@ export class NewsFeedService {
     post.isDeleted = true;
     await post.save();
 
-    this.meetingsGateway.server
-      .to(`room_${post.roomId}`)
-      .emit("post_deleted", { postId });
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(recipientUserIds, "post_deleted", {
+      postId: post._id.toString(),
+      roomId: post.roomId,
+      channelId: post.channelId,
+    });
 
     return { success: true };
   }
@@ -508,9 +554,14 @@ export class NewsFeedService {
       throw new NotFoundException("Bài viết không tồn tại");
     }
 
-    await this.checkChannelAccess(post.roomId, post.channelId, userId);
+    const { room, member, channel, userDoc } = await this.checkChannelAccess(
+      post.roomId,
+      post.channelId,
+      userId,
+    );
 
     const reactionKey = EMOJI_MAP[type] || type;
+    const reactedAt = new Date();
 
     const existingIndex = post.reactions.findIndex((r) => r.userId === userId);
     if (existingIndex > -1) {
@@ -520,14 +571,14 @@ export class NewsFeedService {
       } else {
         // Đổi loại reaction
         post.reactions[existingIndex].reaction = reactionKey;
-        post.reactions[existingIndex].reactedAt = new Date();
+        post.reactions[existingIndex].reactedAt = reactedAt;
       }
     } else {
       // Thêm reaction mới
       post.reactions.push({
         userId,
         reaction: reactionKey,
-        reactedAt: new Date(),
+        reactedAt,
       });
     }
 
@@ -536,14 +587,22 @@ export class NewsFeedService {
     const { reactionStats, userReaction } =
       this.getReactionStatsAndUserReaction(post.reactions || [], userId);
 
-    this.meetingsGateway.server
-      .to(`room_${post.roomId}`)
-      .emit("post_reaction_updated", {
-        postId,
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(recipientUserIds, "post_reaction_updated", {
+      postId: post._id.toString(),
+      roomId: post.roomId,
+      channelId: post.channelId,
+      userId,
+      userReaction,
+      reactionStats,
+      reactedAt: reactedAt.toISOString(),
+      actor: {
         userId,
-        userReaction,
-        reactionStats,
-      });
+        displayName: userDoc?.displayName || "Người dùng ẩn danh",
+        avatarUrl: userDoc?.avatarUrl || "",
+        role: member?.role || "member",
+      },
+    });
 
     return {
       reactionStats,
@@ -579,7 +638,11 @@ export class NewsFeedService {
       throw new NotFoundException("Bài viết không tồn tại");
     }
 
-    await this.checkChannelAccess(post.roomId, post.channelId, userId);
+    const { room, channel } = await this.checkChannelAccess(
+      post.roomId,
+      post.channelId,
+      userId,
+    );
 
     if (
       !dto.content?.trim() &&
@@ -600,13 +663,24 @@ export class NewsFeedService {
       isEdited: false,
     });
 
-    const populated = (await this.populateAuthors([comment], post.roomId))[0];
+    const populated = (await this.populateAuthors([comment], room))[0];
+    const commentPayload = {
+      ...populated,
+      _id: comment._id.toString(),
+      postId: comment.postId.toString(),
+      parentId: comment.parentId ? comment.parentId.toString() : null,
+      roomId: post.roomId,
+      channelId: post.channelId,
+    };
 
-    this.meetingsGateway.server
-      .to(`room_${post.roomId}`)
-      .emit("comment_created", populated);
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(
+      recipientUserIds,
+      "comment_created",
+      commentPayload,
+    );
 
-    return populated;
+    return commentPayload;
   }
 
   /**
@@ -619,7 +693,14 @@ export class NewsFeedService {
     }
 
     const post = await this.postModel.findById(comment.postId);
-    await this.checkChannelAccess(post!.roomId, post!.channelId, userId);
+    if (!post || post.isDeleted) {
+      throw new NotFoundException("Bài viết không tồn tại");
+    }
+    const { room, channel } = await this.checkChannelAccess(
+      post.roomId,
+      post.channelId,
+      userId,
+    );
 
     if (comment.authorId !== userId) {
       throw new ForbiddenException(
@@ -635,11 +716,18 @@ export class NewsFeedService {
     comment.isEdited = true;
     await comment.save();
 
-    const populated = (await this.populateAuthors([comment], post!.roomId))[0];
+    const populated = (await this.populateAuthors([comment], room))[0];
 
-    this.meetingsGateway.server
-      .to(`room_${post!.roomId}`)
-      .emit("comment_updated", populated);
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(recipientUserIds, "comment_updated", {
+      _id: comment._id.toString(),
+      postId: comment.postId.toString(),
+      roomId: post.roomId,
+      channelId: post.channelId,
+      content: comment.content,
+      isEdited: true,
+      updatedAt: (comment as any).updatedAt || new Date().toISOString(),
+    });
 
     return populated;
   }
@@ -654,9 +742,12 @@ export class NewsFeedService {
     }
 
     const post = await this.postModel.findById(comment.postId);
-    const { member } = await this.checkChannelAccess(
-      post!.roomId,
-      post!.channelId,
+    if (!post || post.isDeleted) {
+      throw new NotFoundException("Bài viết không tồn tại");
+    }
+    const { room, member, channel } = await this.checkChannelAccess(
+      post.roomId,
+      post.channelId,
       userId,
     );
     const isTeacher = member.role === "owner" || member.role === "admin";
@@ -686,14 +777,17 @@ export class NewsFeedService {
       _id: { $in: allIdsToDelete },
     });
 
-    this.meetingsGateway.server
-      .to(`room_${post!.roomId}`)
-      .emit("comment_deleted", {
-        commentId,
-        deletedCommentIds: allIdsToDelete.map((id) => id.toString()),
-        postId: comment.postId.toString(),
-        parentId: comment.parentId ? comment.parentId.toString() : null,
-      });
+    const deletedCommentIds = allIdsToDelete.map((id) => id.toString());
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(recipientUserIds, "comment_deleted", {
+      commentId: comment._id.toString(),
+      deletedCommentIds,
+      deletedCount: deletedCommentIds.length,
+      postId: comment.postId.toString(),
+      parentId: comment.parentId ? comment.parentId.toString() : null,
+      roomId: post.roomId,
+      channelId: post.channelId,
+    });
 
     return { success: true };
   }
@@ -708,7 +802,14 @@ export class NewsFeedService {
     }
 
     const post = await this.postModel.findById(comment.postId);
-    await this.checkChannelAccess(post!.roomId, post!.channelId, userId);
+    if (!post || post.isDeleted) {
+      throw new NotFoundException("Bài viết không tồn tại");
+    }
+    const { room, channel } = await this.checkChannelAccess(
+      post.roomId,
+      post.channelId,
+      userId,
+    );
 
     const allowedReactions = ["👍", "❤️", "😂", "😮", "😢", "👏", "🎉"];
     if (!allowedReactions.includes(type)) {
@@ -718,9 +819,11 @@ export class NewsFeedService {
     const existingIndex = comment.reactions.findIndex(
       (r) => r.userId === userId,
     );
+    let userReactionType: string | null = type;
     if (existingIndex > -1) {
       if (comment.reactions[existingIndex].type === type) {
         comment.reactions.splice(existingIndex, 1);
+        userReactionType = null;
       } else {
         comment.reactions[existingIndex].type = type;
       }
@@ -730,13 +833,20 @@ export class NewsFeedService {
 
     await comment.save();
 
-    this.meetingsGateway.server
-      .to(`room_${post!.roomId}`)
-      .emit("comment_reaction_updated", {
-        commentId,
+    const recipientUserIds = this.getChannelRecipientUserIds(room, channel);
+    this.appGateway.emitToUsersAsync(
+      recipientUserIds,
+      "comment_reaction_updated",
+      {
+        commentId: comment._id.toString(),
         postId: comment.postId.toString(),
+        roomId: post.roomId,
+        channelId: post.channelId,
+        userId,
+        type: userReactionType,
         reactions: comment.reactions,
-      });
+      },
+    );
 
     return comment.reactions;
   }

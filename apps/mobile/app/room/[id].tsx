@@ -320,32 +320,12 @@ export default function RoomDetailScreen() {
       );
     };
 
-    const handleNewsFeedUpdated = () => {
-      refetchPosts();
-    };
-
     socket.on("meeting_status_changed", handleStatusChanged);
-    socket.on("post_created", handleNewsFeedUpdated);
-    socket.on("post_updated", handleNewsFeedUpdated);
-    socket.on("post_deleted", handleNewsFeedUpdated);
-    socket.on("post_reaction_updated", handleNewsFeedUpdated);
-    socket.on("comment_created", handleNewsFeedUpdated);
-    socket.on("comment_updated", handleNewsFeedUpdated);
-    socket.on("comment_deleted", handleNewsFeedUpdated);
-    socket.on("comment_reaction_updated", handleNewsFeedUpdated);
 
     return () => {
       socket.emit("leave_channel", activeChannelId);
       socket.off("connect", joinChannel);
       socket.off("meeting_status_changed", handleStatusChanged);
-      socket.off("post_created", handleNewsFeedUpdated);
-      socket.off("post_updated", handleNewsFeedUpdated);
-      socket.off("post_deleted", handleNewsFeedUpdated);
-      socket.off("post_reaction_updated", handleNewsFeedUpdated);
-      socket.off("comment_created", handleNewsFeedUpdated);
-      socket.off("comment_updated", handleNewsFeedUpdated);
-      socket.off("comment_deleted", handleNewsFeedUpdated);
-      socket.off("comment_reaction_updated", handleNewsFeedUpdated);
     };
   }, [activeChannelId, id, dispatch]);
 

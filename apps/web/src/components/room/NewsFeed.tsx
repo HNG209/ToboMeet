@@ -7,7 +7,6 @@ import {
   useUpdatePostMutation,
   PostDto,
 } from "@/lib/redux/api/newsFeedApi";
-import { useNewsFeedSocket } from "@/hooks/useNewsFeedSocket";
 import PostCard from "./PostCard";
 import CreatePostModal from "./CreatePostModal";
 import { Loader2, PenSquare } from "lucide-react";
@@ -32,9 +31,6 @@ export default function NewsFeed({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editPostData, setEditPostData] = useState<PostDto | null>(null);
   const t = useTranslations("news_feed");
-
-  // Kích hoạt socket realtime lắng nghe sự thay đổi của kênh bảng tin này
-  useNewsFeedSocket(roomId, channelId, userId);
 
   const {
     data: posts = [],

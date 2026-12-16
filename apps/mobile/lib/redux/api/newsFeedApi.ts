@@ -117,7 +117,6 @@ export const newsFeedApi = baseApi.injectEndpoints({
         method: "POST",
         data: body,
       }),
-      invalidatesTags: [{ type: "Post", id: "LIST" }],
     }),
     updatePost: builder.mutation<
       PostDto,
@@ -128,14 +127,12 @@ export const newsFeedApi = baseApi.injectEndpoints({
         method: "PATCH",
         data: body,
       }),
-      invalidatesTags: (result, error, { postId }) => [{ type: "Post", id: postId }],
     }),
     deletePost: builder.mutation<{ success: boolean }, string>({
       query: (postId) => ({
         url: `/news-feed/posts/${postId}`,
         method: "DELETE",
       }),
-      invalidatesTags: [{ type: "Post", id: "LIST" }],
     }),
     togglePostReaction: builder.mutation<
       { reactionStats: ReactionStatDto[]; userReaction: string | null },
@@ -241,10 +238,6 @@ export const newsFeedApi = baseApi.injectEndpoints({
         method: "POST",
         data: body,
       }),
-      invalidatesTags: (result, error, { postId }) => [
-        { type: "Comment", id: `POST_${postId}` },
-        { type: "Post", id: postId },
-      ],
     }),
     updateComment: builder.mutation<CommentDto, { commentId: string; postId: string; content: string }>({
       query: ({ commentId, content }) => ({
@@ -252,17 +245,12 @@ export const newsFeedApi = baseApi.injectEndpoints({
         method: "PATCH",
         data: { content },
       }),
-      invalidatesTags: (result, error, { postId }) => [{ type: "Comment", id: `POST_${postId}` }],
     }),
     deleteComment: builder.mutation<{ success: boolean }, { commentId: string; postId: string }>({
       query: ({ commentId }) => ({
         url: `/news-feed/comments/${commentId}`,
         method: "DELETE",
       }),
-      invalidatesTags: (result, error, { postId }) => [
-        { type: "Comment", id: `POST_${postId}` },
-        { type: "Post", id: postId },
-      ],
     }),
     toggleCommentReaction: builder.mutation<
       ReactionDto[],
@@ -273,7 +261,6 @@ export const newsFeedApi = baseApi.injectEndpoints({
         method: "POST",
         data: { type },
       }),
-      invalidatesTags: (result, error, { postId }) => [{ type: "Comment", id: `POST_${postId}` }],
     }),
   }),
   overrideExisting: true,
