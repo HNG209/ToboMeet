@@ -850,10 +850,7 @@ export default function CustomToolbar({
             "text-amber-400",
           )}
         >
-          <Hand
-            size={21}
-            className={isLocalHandRaised ? "animate-bounce" : ""}
-          />
+          <Hand size={21} />
           <span className="text-[10px] mt-0.5 hidden sm:block font-medium">
             {t("raise_hand")}
           </span>

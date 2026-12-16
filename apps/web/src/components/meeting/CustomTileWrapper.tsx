@@ -338,11 +338,11 @@ export default function CustomTileWrapper({
 
       {/* Icon giơ tay */}
       {handState.isRaised && (
-        <div className="absolute top-2.5 right-2.5 bg-amber-500/95 text-white px-2.5 py-1.5 rounded-lg shadow-lg z-20 flex items-center gap-1.5 backdrop-blur-sm pointer-events-none border border-amber-400/30">
-          <Hand size={14} className="fill-white animate-bounce" />
-          <span className="text-[11px] font-semibold tracking-wide">
-            {t("raised_hand")}
-          </span>
+        <div
+          className={`absolute ${isScreenShare && scale > 1 ? "top-11" : "top-2.5"} left-2.5 bg-amber-500/95 text-white p-1.5 rounded-lg shadow-lg z-20 flex items-center justify-center backdrop-blur-sm pointer-events-none border border-amber-400/30`}
+          title={t("raised_hand")}
+        >
+          <Hand size={14} className="fill-white" />
         </div>
       )}
 

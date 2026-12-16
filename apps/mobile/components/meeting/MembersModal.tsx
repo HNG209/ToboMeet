@@ -180,6 +180,7 @@ export default function MembersModal({
               renderItem={({ item: p }) => {
                 const isMe = p.identity === localParticipant.identity;
                 const isMuted = !p.isMicrophoneEnabled;
+                const isCameraOff = !p.isCameraEnabled;
                 const showMenuButton = isMe || canManageParticipants;
                 const { isRaised } = getHandState(p);
 
@@ -224,9 +225,6 @@ export default function MembersModal({
                             {p.name?.charAt(0).toUpperCase() || "?"}
                           </Text>
                         </View>
-                      )}
-                      {activeListTab === "joined" && (
-                        <View className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-[#111]" />
                       )}
                     </View>
 
@@ -296,6 +294,16 @@ export default function MembersModal({
                             name={isMuted ? "mic-off" : "mic"}
                             size={13}
                             color={isMuted ? "#ef4444" : "#60a5fa"}
+                          />
+                        </View>
+
+                        <View
+                          className={`p-1.5 rounded-lg border ${isCameraOff ? "bg-red-500/10 border-red-500/20" : "bg-[#222] border-[#333]"}`}
+                        >
+                          <Feather
+                            name={isCameraOff ? "video-off" : "video"}
+                            size={13}
+                            color={isCameraOff ? "#ef4444" : "#60a5fa"}
                           />
                         </View>
 

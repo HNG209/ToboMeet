@@ -70,6 +70,7 @@ export default function CreateRoomDialog({ onClose }: CreateRoomDialogProps) {
 
   const handleGoToRoom = () => {
     if (createdRoomId) {
+      onClose();
       router.push(`room/${createdRoomId}`);
     }
   };

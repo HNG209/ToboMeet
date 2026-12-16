@@ -7,6 +7,7 @@ import {
   MicOff,
   MoreVertical,
   UserMinus,
+  Video,
   VideoOff,
   Clock,
   ShieldCheck,
@@ -264,6 +265,14 @@ export default function ParticipantList({
                         <Mic size={15} className="text-slate-300" />
                       ) : (
                         <MicOff size={15} className="text-red-400" />
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-center px-1">
+                      {p.isCameraEnabled ? (
+                        <Video size={15} className="text-slate-300" />
+                      ) : (
+                        <VideoOff size={15} className="text-red-400" />
                       )}
                     </div>
 

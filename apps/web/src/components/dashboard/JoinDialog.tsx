@@ -23,6 +23,7 @@ export default function JoinDialog({ onClose }: JoinDialogProps) {
 
     try {
       const room = await joinRoom({ code: code.trim() }).unwrap();
+      onClose();
       router.push(`room/${room._id}`);
     } catch (err: any) {
       setError(err?.message || t("room_not_found_code"));

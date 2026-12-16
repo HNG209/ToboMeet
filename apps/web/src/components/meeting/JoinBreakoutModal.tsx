@@ -255,13 +255,6 @@ export default function JoinBreakoutModal({
                           <h3 className="font-semibold text-slate-200 text-sm truncate group-hover:text-white transition-colors">
                             {room.name}
                           </h3>
-                          {Array.isArray(room.assignedUsers) &&
-                            room.assignedUsers.length > 0 &&
-                            isAssigned && (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 border border-blue-500/30 text-blue-400 font-medium shrink-0">
-                                {t("assigned_only")}
-                              </span>
-                            )}
                         </div>
 
                         <div className="flex items-center gap-1.5 text-slate-400 text-xs mt-0.5">

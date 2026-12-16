@@ -713,7 +713,7 @@ export default function ParticipantTile({
           onPress={onToggleLandscape}
           style={{
             position: "absolute",
-            top: handState.isRaised ? overlayTop + 28 : overlayTop,
+            top: overlayTop,
             right: overlayRight,
             backgroundColor: "rgba(17, 17, 19, 0.85)",
             borderWidth: 1,
@@ -743,26 +743,22 @@ export default function ParticipantTile({
         <View
           style={{
             position: "absolute",
-            top: isLandscape ? overlayTop : 6,
-            right: isLandscape ? overlayRight : 6,
+            top:
+              canZoom && zoomPercent > 100
+                ? overlayTop + 32
+                : isLandscape
+                  ? overlayTop
+                  : 6,
+            left: isLandscape ? overlayLeft : 6,
             backgroundColor: "rgba(245, 158, 11, 0.9)",
-            paddingHorizontal: 6,
-            paddingVertical: 3,
-            borderRadius: 4,
-            flexDirection: "row",
+            padding: 5,
+            borderRadius: 6,
             alignItems: "center",
+            justifyContent: "center",
             zIndex: 10,
           }}
         >
-          <Ionicons
-            name="hand-left"
-            size={12}
-            color="white"
-            style={{ marginRight: 4 }}
-          />
-          <Text style={{ color: "white", fontSize: 10, fontWeight: "bold" }}>
-            Giơ tay
-          </Text>
+          <Ionicons name="hand-left" size={14} color="white" />
         </View>
       )}
 

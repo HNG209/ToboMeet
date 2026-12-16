@@ -311,20 +311,6 @@ export default function JoinBreakoutModal({
                           >
                             {room.name}
                           </Text>
-                          {Array.isArray(room.assignedUsers) &&
-                            room.assignedUsers.length > 0 &&
-                            isAssigned && (
-                              <View className="px-1.5 py-0.5 rounded-md bg-blue-500/20 border border-blue-500/30">
-                                <Text className="text-[10px] text-blue-400 font-medium">
-                                  {t(
-                                    "meeting.join_breakout_modal.assigned_only",
-                                    {
-                                      defaultValue: "Chỉ định sẵn",
-                                    },
-                                  )}
-                                </Text>
-                              </View>
-                            )}
                         </View>
 
                         <View className="flex-row items-center">

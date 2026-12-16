@@ -1,6 +1,0 @@
-[2026-12-14T16:20:45.915Z] Lỗi thu hồi phiên đăng nhập trên Supabase: invalid JWT: unable to parse or verify signature, token is malformed: token contains an invalid number of segments
-[2026-12-14T16:20:45.918Z] Lỗi gửi email phạt cho tranphuchung29o92oo4@gmail.com: Cấu hình SMTP bị thiếu.
-[2026-12-14T16:25:42.194Z] [SMTP Config] host=missing, port=587, user=missing, pass=missing
-[2026-12-14T16:25:42.197Z] Lỗi gửi email mở khóa đến tranphuchung29o92oo4@gmail.com: Cấu hình SMTP (SMTP_HOST, SMTP_USER, SMTP_PASS) bị thiếu trong file .env của server.
-[2026-12-14T16:26:09.564Z] Lỗi thu hồi phiên đăng nhập trên Supabase: invalid JWT: unable to parse or verify signature, token is malformed: token contains an invalid number of segments
-[2026-12-14T16:26:09.566Z] Lỗi gửi email phạt cho tranphuchung29o92oo4@gmail.com: Cấu hình SMTP bị thiếu.

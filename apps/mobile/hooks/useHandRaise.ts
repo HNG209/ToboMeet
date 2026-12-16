@@ -8,69 +8,113 @@ try {
 } catch (e) {
   console.warn("LiveKit hooks not available in Expo Go");
 }
-import { RoomEvent, Participant } from "livekit-client";
+import { Room, RoomEvent, Participant } from "livekit-client";
+
+type HandState = { isRaised: boolean; raisedAt: string };
+
+interface RoomHandStore {
+  hands: Record<string, HandState>;
+  listeners: Set<() => void>;
+  dataListenerAttached: boolean;
+}
+
+const roomHandStores = new WeakMap<object, RoomHandStore>();
+
+function getRoomHandStore(room: object): RoomHandStore {
+  let store = roomHandStores.get(room);
+  if (!store) {
+    store = {
+      hands: {},
+      listeners: new Set(),
+      dataListenerAttached: false,
+    };
+    roomHandStores.set(room, store);
+  }
+  return store;
+}
+
+function updateRoomHandState(
+  room: object,
+  identity: string,
+  state: HandState,
+) {
+  const store = getRoomHandStore(room);
+  store.hands = {
+    ...store.hands,
+    [identity]: state,
+  };
+  store.listeners.forEach((listener) => listener());
+}
 
 export function useHandRaise() {
-  const room = useRoomContext();
+  const room: Room | null = useRoomContext();
   const { localParticipant } = useLocalParticipant();
+  const [version, setVersion] = useState(0);
 
-  const [instantHands, setInstantHands] = useState<
-    Record<string, { isRaised: boolean; raisedAt: string }>
-  >({});
-
+  // Đăng ký lắng nghe store dùng chung theo Room (đồng bộ optimistic tức thì giữa Toolbar, Tile và MembersModal)
   useEffect(() => {
     if (!room) return;
-    const handleDataReceived = (payload: Uint8Array) => {
-      try {
-        const data = JSON.parse(new TextDecoder().decode(payload));
-        if (data.type === "HAND_TOGGLE") {
-          setInstantHands((prev) => ({
-            ...prev,
-            [data.identity]: {
-              isRaised: data.isRaised,
-              raisedAt: data.raisedAt,
-            },
-          }));
+    const store = getRoomHandStore(room);
+
+    const onStoreChange = () => setVersion((v) => v + 1);
+    store.listeners.add(onStoreChange);
+
+    if (!store.dataListenerAttached) {
+      store.dataListenerAttached = true;
+      const handleDataReceived = (payload: Uint8Array) => {
+        try {
+          const data = JSON.parse(new TextDecoder().decode(payload));
+          if (data.type === "HAND_TOGGLE" && data.identity) {
+            updateRoomHandState(room, data.identity, {
+              isRaised: Boolean(data.isRaised),
+              raisedAt: data.raisedAt || "0",
+            });
+          }
+        } catch (error) {
+          console.error(error);
         }
-      } catch (error) {
-        console.error(error);
-      }
-    };
-    room.on(RoomEvent.DataReceived, handleDataReceived);
+      };
+      room.on(RoomEvent.DataReceived, handleDataReceived);
+    }
+
     return () => {
-      room.off(RoomEvent.DataReceived, handleDataReceived);
+      store.listeners.delete(onStoreChange);
     };
   }, [room]);
 
   const getHandState = useCallback(
     (p: Participant) => {
-      const instant = instantHands[p.identity];
-      if (instant !== undefined) return instant;
+      if (room) {
+        const instant = getRoomHandStore(room).hands[p.identity];
+        if (instant !== undefined) return instant;
+      }
       return {
         isRaised: p.attributes?.handRaised === "true",
         raisedAt: p.attributes?.raisedAt || "0",
       };
     },
-    [instantHands],
+    [room, version],
   );
 
   const toggleHandRaise = async () => {
-    if (!localParticipant) return;
-    const currentState = getHandState(localParticipant).isRaised;
-    const newRaisedState = !currentState;
-    const raisedAt = Date.now().toString();
+    if (!localParticipant || !room) return;
+
+    const prevState = getHandState(localParticipant);
+    const newRaisedState = !prevState.isRaised;
+    const raisedAt = newRaisedState ? Date.now().toString() : "0";
+
+    // Cập nhật trạng thái cục bộ tức thì (Optimistic UI) cho toàn bộ component đang dùng useHandRaise
+    updateRoomHandState(room, localParticipant.identity, {
+      isRaised: newRaisedState,
+      raisedAt,
+    });
 
     try {
-      setInstantHands((prev) => ({
-        ...prev,
-        [localParticipant.identity]: { isRaised: newRaisedState, raisedAt },
-      }));
-
       const payload = JSON.stringify({
         type: "HAND_TOGGLE",
         identity: localParticipant.identity,
         isRaised: newRaisedState,
-        raisedAt: raisedAt,
+        raisedAt,
       });
       await localParticipant.publishData(new TextEncoder().encode(payload), {
         reliable: true,
@@ -83,10 +127,8 @@ export function useHandRaise() {
       }
     } catch (error) {
       console.error(error);
-      setInstantHands((prev) => ({
-        ...prev,
-        [localParticipant.identity]: { isRaised: currentState, raisedAt: "0" },
-      }));
+      // Rollback UI nếu bị lỗi
+      updateRoomHandState(room, localParticipant.identity, prevState);
     }
   };
 
