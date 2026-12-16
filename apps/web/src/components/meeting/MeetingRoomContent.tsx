@@ -267,7 +267,7 @@ export default function MeetingRoomContent({
             <span className="text-sm font-semibold tracking-tight flex items-center gap-1.5 text-slate-100 truncate">
               {displayTitle}
               {isBreakoutRoom && timeDisplay && (
-                <span className="ml-1 px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[11px]">
+                <span className="ml-1.5 font-mono text-xs font-semibold text-white tabular-nums">
                   {timeDisplay}
                 </span>
               )}

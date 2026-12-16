@@ -399,9 +399,9 @@ export default function MeetingRoomContent({
                 {displayTitle}
               </Text>
               {timeDisplay && (
-                <View className="flex-row items-center gap-1 bg-[#18181d] px-2 py-0.5 rounded-md border border-blue-500/20">
-                  <Feather name="clock" size={11} color="#60a5fa" />
-                  <Text className="text-blue-400 font-mono font-bold text-[11px]">
+                <View className="flex-row items-center gap-1 ml-1">
+                  <Feather name="clock" size={11} color="#ffffff" />
+                  <Text className="text-white font-mono font-semibold text-xs">
                     {timeDisplay}
                   </Text>
                 </View>

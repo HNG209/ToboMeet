@@ -1,5 +1,5 @@
 // hooks/useMeetingSession.ts
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { MeetingPayload } from "../lib/meetingStore";
@@ -15,6 +15,26 @@ import {
 } from "../lib/redux/api/meetingsApi";
 import { useDeviceId } from "./useDeviceId";
 import { useGetMeQuery } from "../lib/redux/api/usersApi";
+
+function createLiveKitRoomInstance(cameraFacing?: "front" | "back"): Room {
+  return new Room({
+    adaptiveStream: false,
+    dynacast: true,
+    publishDefaults: {
+      dtx: false,
+    },
+    audioCaptureDefaults: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+    videoCaptureDefaults: {
+      facingMode: (cameraFacing === "back" ? "environment" : "user") as
+        | "user"
+        | "environment",
+    },
+  });
+}
 
 export function useMeetingSession() {
   const { code } = useLocalSearchParams<{ code: string }>();
@@ -34,6 +54,11 @@ export function useMeetingSession() {
   const [showChatModal, setShowChatModal] = useState(false);
 
   const [customRoom, setCustomRoom] = useState<Room | null>(null);
+  const customRoomRef = useRef<Room | null>(null);
+  const meetingDataRef = useRef<MeetingPayload | null>(null);
+  // Cờ đánh dấu đang chuyển giữa phòng chính <-> phòng breakout để chặn onRoomDisconnected đá người dùng ra ngoài
+  const isSwitchingRoomRef = useRef(false);
+
   const [status, setStatus] = useState<
     | "LOADING"
     | "IN_LOBBY"
@@ -51,6 +76,10 @@ export function useMeetingSession() {
     useReturnToMainRoomMutation();
   const [joinBreakoutApi, { isLoading: isJoiningBreakout }] =
     useJoinBreakoutRoomMutation();
+
+  useEffect(() => {
+    meetingDataRef.current = meetingData;
+  }, [meetingData]);
 
   useEffect(() => {
     if (!myProfile) return;
@@ -72,34 +101,16 @@ export function useMeetingSession() {
     configureAudio();
   }, [meetingCode]);
 
-  // Khởi tạo LiveKit Room tùy chỉnh
+  // Dọn dẹp Room duy nhất khi rời hoàn toàn khỏi màn hình cuộc họp
   useEffect(() => {
-    if (status !== "JOINED" || !meetingData) return;
-
-    const roomInstance = new Room({
-      adaptiveStream: false,
-      dynacast: true,
-      publishDefaults: {
-        dtx: false,
-      },
-      audioCaptureDefaults: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-      videoCaptureDefaults: {
-        facingMode: (meetingData.cameraFacing === "back"
-          ? "environment"
-          : "user") as "user" | "environment",
-      },
-    });
-
-    setCustomRoom(roomInstance);
-
     return () => {
-      roomInstance.disconnect();
+      const room = customRoomRef.current;
+      customRoomRef.current = null;
+      if (room) {
+        room.disconnect(true).catch(() => {});
+      }
     };
-  }, [status, meetingData]);
+  }, []);
 
   // Tối ưu cấu hình kết nối để không bị lag
   const connectOptions = useMemo(() => {
@@ -108,11 +119,10 @@ export function useMeetingSession() {
     };
   }, []);
 
-  // Xử lý khi có lỗi WebRTC
-  const onRoomError = (error: unknown) => {
+  // Xử lý khi có lỗi WebRTC (không tự ý gọi disconnect() khi đang chuyển phòng để tránh hủy ngang createOffer)
+  const onRoomError = useCallback((error: unknown) => {
     console.error("Bắt được lỗi WebRTC:", error);
-    customRoom?.disconnect();
-  };
+  }, []);
 
   const handleSmartRedirect = useCallback(async () => {
     try {
@@ -129,8 +139,12 @@ export function useMeetingSession() {
     }
   }, [getMemberStatus, meetingCode, router]);
 
-  // Hàm xử lý dọn dẹp và điều hướng khi ngắt kết nối
+  // Hàm xử lý dọn dẹp và điều hướng khi ngắt kết nối thật sự (bỏ qua khi đang chuyển phòng breakout)
   const onRoomDisconnected = useCallback(() => {
+    if (isSwitchingRoomRef.current) {
+      return;
+    }
+
     setIsDisconnecting(true); // Kích hoạt trạng thái loading ngắt kết nối
 
     // Tạo một khoảng trễ nhỏ để UI kịp render màn hình loading rời phòng
@@ -141,18 +155,44 @@ export function useMeetingSession() {
   }, [meetingCode, clearMeetingDeviceStatus, handleSmartRedirect]);
 
   const handleDisconnect = useCallback(() => {
-    if (customRoom) {
-      customRoom.disconnect();
+    isSwitchingRoomRef.current = false;
+    const room = customRoomRef.current;
+    if (room) {
+      room.disconnect(true);
     } else {
       onRoomDisconnected();
     }
-  }, [customRoom, onRoomDisconnected]);
+  }, [onRoomDisconnected]);
+
+  // Helper ngắt kết nối sạch phòng hiện tại và đợi native WebRTC/camera giải phóng trước khi vào phòng mới
+  const teardownCurrentRoom = useCallback(async () => {
+    const oldRoom = customRoomRef.current;
+    const prevCam = oldRoom?.localParticipant?.isCameraEnabled;
+    const prevMic = oldRoom?.localParticipant?.isMicrophoneEnabled;
+
+    customRoomRef.current = null;
+    setCustomRoom(null);
+
+    if (oldRoom) {
+      try {
+        await oldRoom.disconnect(true);
+      } catch (err) {
+        console.warn("[MeetingSession] Lỗi khi ngắt kết nối phòng cũ:", err);
+      }
+    }
+
+    // Chờ native rn-webrtc & camera giải phóng hẳn trước khi mở PeerConnection mới
+    await new Promise((resolve) => setTimeout(resolve, 450));
+
+    return { prevCam, prevMic };
+  }, []);
 
   // Tham gia phòng breakout
   const handleSwitchToBreakout = useCallback(
     async (newRoomId: string) => {
-      if (!deviceId || !meetingCode) return;
+      if (!deviceId || !meetingCode || isSwitchingRoomRef.current) return;
 
+      isSwitchingRoomRef.current = true;
       try {
         const response = await joinBreakoutApi({
           code: meetingCode,
@@ -161,21 +201,36 @@ export function useMeetingSession() {
         }).unwrap();
 
         setStatus("SWITCHING_BREAKOUT");
+        const { prevCam, prevMic } = await teardownCurrentRoom();
 
-        // Cập nhật Token mới
-        setMeetingData((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
+        const prevData = meetingDataRef.current;
+        const nextMeetingData: MeetingPayload = {
+          ...(prevData || {
             token: response.token,
             roomId: newRoomId,
-          };
-        });
+            isCamOn: camOn,
+            isMicOn: micOn,
+            cameraFacing,
+          }),
+          token: response.token,
+          roomId: newRoomId,
+          isCamOn: typeof prevCam === "boolean" ? prevCam : prevData?.isCamOn ?? camOn,
+          isMicOn: typeof prevMic === "boolean" ? prevMic : prevData?.isMicOn ?? micOn,
+        };
 
-        setTimeout(() => {
-          setStatus("JOINED");
-        }, 1000);
+        const nextRoom = createLiveKitRoomInstance(nextMeetingData.cameraFacing);
+        customRoomRef.current = nextRoom;
+        meetingDataRef.current = nextMeetingData;
+
+        // Chỉ mở lại cờ sau khi phòng cũ đã disconnect hoàn toàn, trước khi mount phòng mới
+        isSwitchingRoomRef.current = false;
+
+        // Cập nhật đồng thời để <LiveKitRoom key={token}> mount 1 lần duy nhất với Room mới hoàn toàn
+        setMeetingData(nextMeetingData);
+        setCustomRoom(nextRoom);
+        setStatus("JOINED");
       } catch (error: any) {
+        isSwitchingRoomRef.current = false;
         const msg =
           error?.data?.message ||
           error?.message ||
@@ -184,13 +239,23 @@ export function useMeetingSession() {
         setStatus("JOINED");
       }
     },
-    [meetingCode, deviceId, joinBreakoutApi],
+    [
+      meetingCode,
+      deviceId,
+      joinBreakoutApi,
+      teardownCurrentRoom,
+      camOn,
+      micOn,
+      cameraFacing,
+    ],
   );
 
   // Quay về phòng chính
   const handleReturnToMain = useCallback(
     async (fullBreakoutRoomName: string) => {
-      if (!deviceId) return;
+      if (!deviceId || isSwitchingRoomRef.current) return;
+
+      isSwitchingRoomRef.current = true;
       try {
         const response = await returnToMainRoomApi({
           fullBreakoutRoomName,
@@ -198,22 +263,35 @@ export function useMeetingSession() {
         }).unwrap();
 
         setStatus("RETURNING_TO_MAIN");
+        const { prevCam, prevMic } = await teardownCurrentRoom();
 
-        // Cập nhật lại token để tham gia phòng chính
-        setMeetingData((prev) => {
-          if (!prev) return prev;
-          return {
-            ...prev,
+        const prevData = meetingDataRef.current;
+        const nextMeetingData: MeetingPayload = {
+          ...(prevData || {
             token: response.token,
             roomId: response.roomId,
             channelId: response.channelId,
-          };
-        });
+            isCamOn: camOn,
+            isMicOn: micOn,
+            cameraFacing,
+          }),
+          token: response.token,
+          roomId: response.roomId,
+          channelId: response.channelId,
+          isCamOn: typeof prevCam === "boolean" ? prevCam : prevData?.isCamOn ?? camOn,
+          isMicOn: typeof prevMic === "boolean" ? prevMic : prevData?.isMicOn ?? micOn,
+        };
 
-        setTimeout(() => {
-          setStatus("JOINED");
-        }, 1000);
+        const nextRoom = createLiveKitRoomInstance(nextMeetingData.cameraFacing);
+        customRoomRef.current = nextRoom;
+        meetingDataRef.current = nextMeetingData;
+        isSwitchingRoomRef.current = false;
+
+        setMeetingData(nextMeetingData);
+        setCustomRoom(nextRoom);
+        setStatus("JOINED");
       } catch (error: any) {
+        isSwitchingRoomRef.current = false;
         const msg =
           error?.data?.message ||
           error?.message ||
@@ -222,7 +300,14 @@ export function useMeetingSession() {
         setStatus("JOINED");
       }
     },
-    [deviceId, returnToMainRoomApi],
+    [
+      deviceId,
+      returnToMainRoomApi,
+      teardownCurrentRoom,
+      camOn,
+      micOn,
+      cameraFacing,
+    ],
   );
 
   // Tham gia hoặc bắt đầu cuộc họp (đồng bộ theo cơ chế mới)
@@ -243,15 +328,30 @@ export function useMeetingSession() {
           forceSwitch,
         }).unwrap();
 
-        setMeetingData({
+        const nextMeetingData: MeetingPayload = {
           token: response.token,
           roomId: response.roomId,
           channelId: response.channelId,
           isCamOn: camOn,
           isMicOn: micOn,
           cameraFacing,
-        });
+        };
 
+        // Đảm bảo dọn phòng cũ nếu có
+        if (customRoomRef.current) {
+          isSwitchingRoomRef.current = true;
+          try {
+            await customRoomRef.current.disconnect(true);
+          } catch {}
+          isSwitchingRoomRef.current = false;
+        }
+
+        const nextRoom = createLiveKitRoomInstance(cameraFacing);
+        customRoomRef.current = nextRoom;
+        meetingDataRef.current = nextMeetingData;
+
+        setMeetingData(nextMeetingData);
+        setCustomRoom(nextRoom);
         setStatus("JOINED");
       } catch (error: any) {
         const errorCode = error?.code || error?.data?.code;

@@ -100,6 +100,7 @@ function MobileMeetingContent() {
 
   return (
     <LiveKitRoom
+      key={meetingData.token}
       room={customRoom}
       serverUrl={LIVEKIT_URL}
       token={meetingData.token}
@@ -113,7 +114,7 @@ function MobileMeetingContent() {
       <MeetingRoomContent
         meetingData={meetingData}
         meetingCode={code as string}
-        handleDisconnect={() => customRoom.disconnect()}
+        handleDisconnect={() => customRoom.disconnect(true)}
       />
     </LiveKitRoom>
   );

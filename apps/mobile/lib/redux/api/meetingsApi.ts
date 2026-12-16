@@ -305,6 +305,7 @@ export const meetingsApi = baseApi.injectEndpoints({
         url: `/meetings/${code}/breakout/counts`,
         method: "GET",
       }),
+      keepUnusedDataFor: 0,
     }),
 
     // Lấy danh sách các session của meetingCode có phân trang cursor

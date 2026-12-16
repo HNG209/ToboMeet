@@ -21,6 +21,7 @@ import {
 } from "../../lib/redux/api/meetingsApi";
 import { useMeetingSessionContext } from "./contexts/MeetingSessionContext";
 import { useRoomSettings } from "../../hooks/useRoomSettings";
+import { useBreakoutTimerState } from "../../hooks/useBreakoutTimer";
 import { toast } from "../../lib/toast";
 import { LivekitBreakoutRoom } from "@tobomeet/shared/types";
 import { isAgentParticipant } from "../../utils/participant";
@@ -56,10 +57,28 @@ export default function JoinBreakoutModal({
 
   const [assignUsersApi] = useAssignUsersToBreakoutMutation();
 
-  const [realTime, setRealTime] = useState(Date.now());
-  const [timeOffset, setTimeOffset] = useState<number | null>(null);
-
   const activeRooms = rooms && rooms.length > 0 ? rooms : breakoutRoomsList;
+
+  // Tính toán thời gian chung cho phiên Breakout (dùng chung hook đồng bộ NTP chính xác)
+  const durationMinutes =
+    activeRooms?.[0]?.durationMinutes || breakoutDuration || 0;
+  const startedAt = breakoutStartedAt || 0;
+
+  const { timeDisplay: rawTimeDisplay, isExpired } = useBreakoutTimerState({
+    startedAt,
+    durationMinutes,
+    meetingCode,
+    enabled: isOpen,
+  });
+
+  const timeDisplay =
+    durationMinutes > 0 && startedAt > 0
+      ? isExpired
+        ? t("meeting.join_breakout_modal.time_expired", {
+            defaultValue: "Đã hết giờ",
+          })
+        : rawTimeDisplay
+      : null;
 
   const { data } = useGetBreakoutCountsQuery(
     { code: meetingCode },
@@ -70,22 +89,6 @@ export default function JoinBreakoutModal({
   );
 
   const roomCounts = data?.counts || {};
-
-  // Khi nhận được giờ từ Server, tính toán Độ lệch (Offset)
-  useEffect(() => {
-    if (data?.serverTime && timeOffset === null) {
-      setTimeOffset(data.serverTime - Date.now());
-    }
-  }, [data?.serverTime, timeOffset]);
-
-  // Chạy đếm ngược mượt mà mỗi 1 giây ở Local (áp dụng độ lệch)
-  useEffect(() => {
-    if (!isOpen) return;
-    const interval = setInterval(() => {
-      setRealTime(Date.now() + (timeOffset ?? 0));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [isOpen, timeOffset]);
 
   // Reset expanded state khi đóng modal
   useEffect(() => {
@@ -99,35 +102,6 @@ export default function JoinBreakoutModal({
   if (!isOpen) return null;
 
   const myIdentity = localParticipant?.identity;
-
-  // Tính toán thời gian chung cho phiên Breakout (tất cả các phòng dùng chung thời gian)
-  const durationMinutes =
-    activeRooms?.[0]?.durationMinutes || breakoutDuration || 0;
-  const startedAt = breakoutStartedAt || 0;
-
-  let isExpired = false;
-  let timeDisplay: string | null = null;
-
-  if (durationMinutes > 0 && startedAt > 0) {
-    if (timeOffset === null && !data?.serverTime) {
-      timeDisplay = "--:--";
-    } else {
-      const endTime = startedAt + durationMinutes * 60 * 1000;
-      const remainingMs = endTime - realTime;
-
-      if (remainingMs <= 0) {
-        isExpired = true;
-        timeDisplay = t("meeting.join_breakout_modal.time_expired", {
-          defaultValue: "Đã hết giờ",
-        });
-      } else {
-        const totalSeconds = Math.floor(remainingMs / 1000);
-        const m = Math.floor(totalSeconds / 60);
-        const s = totalSeconds % 60;
-        timeDisplay = `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-      }
-    }
-  }
 
   const handleJoin = async (breakoutRoomId: string) => {
     if (!deviceId) {
@@ -233,24 +207,14 @@ export default function JoinBreakoutModal({
             <View className="flex-row items-center">
               {/* THỜI GIAN ĐẾM NGƯỢC DUY NHẤT Ở HEADER */}
               {durationMinutes > 0 && timeDisplay && (
-                <View
-                  className={`px-2.5 py-1 rounded-full border flex-row items-center mr-2 ${
-                    isExpired
-                      ? "bg-red-500/10 border-red-500/30"
-                      : "bg-blue-500/10 border-blue-500/30"
-                  }`}
-                >
+                <View className="flex-row items-center mr-3">
                   <Feather
                     name="clock"
                     size={12}
-                    color={isExpired ? "#f87171" : "#60a5fa"}
+                    color="#ffffff"
                     style={{ marginRight: 4 }}
                   />
-                  <Text
-                    className={`font-mono text-xs font-semibold ${
-                      isExpired ? "text-red-400" : "text-blue-300"
-                    }`}
-                  >
+                  <Text className="font-mono text-xs font-semibold text-white">
                     {timeDisplay}
                   </Text>
                 </View>

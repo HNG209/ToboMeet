@@ -8,6 +8,7 @@ import {
   HttpStatus,
   Body,
   Get,
+  Header,
   UsePipes,
   ValidationPipe,
 } from "@nestjs/common";
@@ -30,6 +31,16 @@ interface AuthenticatedRequest extends Request {
 @UsePipes(new ValidationPipe({ transform: true, whitelist: true }))
 export class BreakoutRoomsController {
   constructor(private readonly breakoutRoomsService: BreakoutRoomsService) { }
+
+  /**
+   * GET /api/meetings/server-time
+   * Endpoint siêu nhẹ (không qua LiveKit I/O) giúp FE đồng bộ đồng hồ NTP chính xác
+   */
+  @Get("server-time")
+  @Header("Cache-Control", "no-store")
+  getServerTime() {
+    return { serverTime: Date.now() };
+  }
 
   /**
    * POST /api/meetings/:code/breakout/start

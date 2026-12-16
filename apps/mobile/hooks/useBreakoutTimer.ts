@@ -1,78 +1,168 @@
 // hooks/useBreakoutTimer.ts
-import { useState, useEffect, useRef } from "react";
-import { useGetBreakoutCountsQuery } from "../lib/redux/api/meetingsApi";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { AppState, AppStateStatus } from "react-native";
+import { axiosInstance } from "../lib/axios";
 
 interface UseBreakoutTimerProps {
   startedAt: number;
   durationMinutes: number;
-  meetingCode: string;
+  meetingCode?: string;
+  enabled?: boolean;
 }
 
-export function useBreakoutTimer({
+export interface BreakoutTimerState {
+  timeDisplay: string | null;
+  remainingSeconds: number | null;
+  isExpired: boolean;
+  isSynced: boolean;
+}
+
+interface SyncAnchor {
+  serverTimeAtSync: number;
+  monotonicAtSync: number;
+}
+
+function getMonotonicNow(): number {
+  if (
+    typeof globalThis.performance !== "undefined" &&
+    typeof globalThis.performance.now === "function"
+  ) {
+    return globalThis.performance.now();
+  }
+  return Date.now();
+}
+
+function formatSeconds(totalSeconds: number): string {
+  const safe = Math.max(0, totalSeconds);
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+}
+
+/**
+ * Đồng bộ đồng hồ trực tiếp từ GET /meetings/server-time (không qua RTK Query cache)
+ * bằng thuật toán NTP + monotonic clock để chống lệch giờ và chống drift khi app ở nền.
+ */
+export function useBreakoutTimerState({
   startedAt,
   durationMinutes,
-  meetingCode,
-}: UseBreakoutTimerProps): string | null {
-  const [realTime, setRealTime] = useState(Date.now());
-  const [timeOffset, setTimeOffset] = useState(0);
+  enabled = true,
+}: UseBreakoutTimerProps): BreakoutTimerState {
+  const isActive = Boolean(enabled && startedAt > 0 && durationMinutes > 0);
+  const syncAnchorRef = useRef<SyncAnchor | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [isSynced, setIsSynced] = useState(false);
 
-  // Biến Ref để ghi nhớ thời điểm bắt đầu gọi API (không dùng state để tránh re-render)
-  const requestStartTime = useRef<number>(0);
+  const computeAndSetRemaining = useCallback(() => {
+    if (!isActive) return;
+    const anchor = syncAnchorRef.current;
+    const currentServerNow = anchor
+      ? anchor.serverTimeAtSync + (getMonotonicNow() - anchor.monotonicAtSync)
+      : Date.now();
 
-  const { data, isLoading, isFetching } = useGetBreakoutCountsQuery(
-    { code: meetingCode },
-    { skip: !startedAt || !durationMinutes || !meetingCode },
-  );
+    const endTime = startedAt + durationMinutes * 60 * 1000;
+    const remainingMs = endTime - currentServerNow;
+    const nextSeconds = remainingMs <= 0 ? 0 : Math.ceil(remainingMs / 1000);
 
-  // Ghi lại thời điểm ngay khi API vừa được bắn đi
-  useEffect(() => {
-    if (isFetching) {
-      requestStartTime.current = Date.now();
+    setRemainingSeconds((prev) => (prev === nextSeconds ? prev : nextSeconds));
+  }, [isActive, startedAt, durationMinutes]);
+
+  const syncServerTime = useCallback(async () => {
+    if (!isActive) return;
+    try {
+      const t0 = getMonotonicNow();
+      const res: any = await axiosInstance.get("/meetings/server-time", {
+        params: { _t: Date.now() },
+        headers: { "Cache-Control": "no-cache" },
+      });
+      const t1 = getMonotonicNow();
+
+      const serverTime =
+        typeof res?.serverTime === "number"
+          ? res.serverTime
+          : typeof res?.data?.serverTime === "number"
+            ? res.data.serverTime
+            : null;
+
+      if (serverTime !== null) {
+        const rtt = Math.max(0, t1 - t0);
+        syncAnchorRef.current = {
+          serverTimeAtSync: serverTime + rtt / 2,
+          monotonicAtSync: t1,
+        };
+      }
+    } catch {
+      if (!syncAnchorRef.current) {
+        syncAnchorRef.current = {
+          serverTimeAtSync: Date.now(),
+          monotonicAtSync: getMonotonicNow(),
+        };
+      }
+    } finally {
+      setIsSynced(true);
+      computeAndSetRemaining();
     }
-  }, [isFetching]);
+  }, [isActive, computeAndSetRemaining]);
 
-  // Tính toán độ lệch giờ (Offset) bằng thuật toán NTP
   useEffect(() => {
-    if (data?.serverTime && requestStartTime.current > 0) {
-      const receiveTime = Date.now();
-
-      // Tổng thời gian API đi và về
-      const rtt = receiveTime - requestStartTime.current;
-
-      // Giờ server thực tế tại khoảnh khắc nhận được data
-      const accurateServerTime = data.serverTime + rtt / 2;
-
-      // Tính độ lệch chuẩn
-      setTimeOffset(accurateServerTime - receiveTime);
+    if (!isActive) {
+      syncAnchorRef.current = null;
+      setIsSynced(false);
+      setRemainingSeconds(null);
+      return;
     }
-  }, [data?.serverTime]);
 
-  // Chạy đếm ngược mượt mà ở Local
+    syncServerTime();
+  }, [isActive, startedAt, durationMinutes, syncServerTime]);
+
   useEffect(() => {
-    if (!startedAt || !durationMinutes) return;
-    const interval = setInterval(() => {
-      setRealTime(Date.now() + timeOffset);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [timeOffset, startedAt, durationMinutes]);
+    if (!isActive || !isSynced) return;
 
-  // NẾU PHÒNG CHƯA CÓ GIỜ -> Ẩn hoàn toàn
-  if (!startedAt || !durationMinutes) return null;
+    computeAndSetRemaining();
+    const interval = setInterval(computeAndSetRemaining, 250);
 
-  // NẾU ĐANG CALL API CHỜ GIỜ SERVER -> Hiện placeholder
-  if (isLoading || !data) return "--:--";
+    const subscription = AppState.addEventListener(
+      "change",
+      (nextState: AppStateStatus) => {
+        if (nextState === "active") {
+          computeAndSetRemaining();
+          syncServerTime();
+        }
+      },
+    );
 
-  // TÍNH TOÁN THỜI GIAN CÒN LẠI
-  const endTime = startedAt + durationMinutes * 60 * 1000;
-  const remainingMs = endTime - realTime;
+    return () => {
+      clearInterval(interval);
+      subscription.remove();
+    };
+  }, [isActive, isSynced, computeAndSetRemaining, syncServerTime]);
 
-  if (remainingMs <= 0) {
-    return "00:00";
+  if (!isActive) {
+    return {
+      timeDisplay: null,
+      remainingSeconds: null,
+      isExpired: false,
+      isSynced: false,
+    };
   }
 
-  const totalSeconds = Math.floor(remainingMs / 1000);
-  const m = Math.floor(totalSeconds / 60);
-  const s = totalSeconds % 60;
+  if (!isSynced || remainingSeconds === null) {
+    return {
+      timeDisplay: "--:--",
+      remainingSeconds: null,
+      isExpired: false,
+      isSynced: false,
+    };
+  }
 
-  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  return {
+    timeDisplay: formatSeconds(remainingSeconds),
+    remainingSeconds,
+    isExpired: remainingSeconds <= 0,
+    isSynced: true,
+  };
+}
+
+export function useBreakoutTimer(props: UseBreakoutTimerProps): string | null {
+  return useBreakoutTimerState(props).timeDisplay;
 }

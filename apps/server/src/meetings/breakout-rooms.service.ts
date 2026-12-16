@@ -221,7 +221,10 @@ export class BreakoutRoomsService {
       await this.clearBreakoutJob(mainMeetingCode);
 
       if (globalDurationMinutes && globalDurationMinutes > 0) {
-        const delayMs = globalDurationMinutes * 60 * 1000;
+        // Tính delay theo mốc endsAt cố định (trừ đi thời gian tạo phòng LiveKit đã trôi qua)
+        // để thời điểm BullMQ đóng phòng khớp tuyệt đối với startedAt + durationMinutes bên FE
+        const endsAt = sessionStartedAt + globalDurationMinutes * 60 * 1000;
+        const delayMs = Math.max(0, endsAt - Date.now());
 
         await this.meetingQueue.add(
           "auto-end-breakout",
@@ -732,27 +735,33 @@ export class BreakoutRoomsService {
   async getBreakoutRoomsParticipantCount(
     mainMeetingCode: string,
   ): Promise<{ counts: Record<string, number>; serverTime: number }> {
-    const serverTime = Date.now(); // Lấy giờ chuẩn xác từ Server
-    if (!this.livekitRoomService) return { counts: {}, serverTime };
+    if (!this.livekitRoomService) {
+      return { counts: {}, serverTime: Date.now() };
+    }
 
     try {
       // 1. Lấy metadata của phòng chính để biết danh sách các phòng breakout đang mở
       const mainRooms = await this.livekitRoomService.listRooms([
         mainMeetingCode,
       ]);
-      if (mainRooms.length === 0 || !mainRooms[0].metadata)
-        return { counts: {}, serverTime };
+      if (mainRooms.length === 0 || !mainRooms[0].metadata) {
+        return { counts: {}, serverTime: Date.now() };
+      }
 
       const currentMeta: LivekitRoomMetadata = JSON.parse(
         mainRooms[0].metadata,
       );
 
-      if (currentMeta.roomType !== "main") return;
+      if (currentMeta.roomType !== "main") {
+        return { counts: {}, serverTime: Date.now() };
+      }
 
       const breakoutRooms: LivekitBreakoutRoom[] =
         currentMeta.breakoutSession?.rooms || [];
 
-      if (breakoutRooms.length === 0) return { counts: {}, serverTime };
+      if (breakoutRooms.length === 0) {
+        return { counts: {}, serverTime: Date.now() };
+      }
 
       // 2. Tạo mảng tên các phòng phụ (full ID) để truy vấn LiveKit
       const subRoomNames = breakoutRooms.map(
@@ -777,10 +786,11 @@ export class BreakoutRoomsService {
         counts[subId] = subRoom.numParticipants;
       });
 
-      return { counts, serverTime };
+      // Luôn chụp serverTime ngay thời điểm trả response (sau khi LiveKit I/O hoàn tất)
+      return { counts, serverTime: Date.now() };
     } catch (error) {
       console.error("Lỗi khi đếm số lượng người phòng breakout:", error);
-      return { counts: {}, serverTime };
+      return { counts: {}, serverTime: Date.now() };
     }
   }
 
