@@ -29,6 +29,9 @@ import { VectorDbService } from "../vector-db/vector-db.service";
 @Injectable()
 export class CalendarService {
   private readonly logger = new Logger(CalendarService.name);
+  // Tuần tự hóa và gộp đồng bộ acceptedUserIds lên Pinecone theo từng eventId để tránh ghi đè ngược metadata cũ
+  private readonly pineconeSyncInFlight = new Set<string>();
+  private readonly pineconeSyncDirty = new Set<string>();
 
   constructor(
     @InjectModel(CalendarEvent.name)
@@ -145,9 +148,7 @@ export class CalendarService {
       recurrenceEndDate,
       acceptedUserIds,
       pendingUserIds: isChannelMeeting ? [] : inviteeUserIds,
-      notificationsEnabledUserIds: Array.from(
-        new Set([userId, ...(isChannelMeeting ? [] : inviteeUserIds)]),
-      ),
+      notificationsEnabledUserIds: [userId],
     });
 
     // Đồng bộ vector lên Pinecone (Chạy ngầm bất đồng bộ non-blocking để không chặn response)
@@ -1140,24 +1141,53 @@ export class CalendarService {
       }
     }
 
-    // Rút user ra khỏi tất cả các mảng để làm sạch
-    await this.calendarEventModel.findByIdAndUpdate(eventId, {
-      $pull: {
-        pendingUserIds: userId,
+    const wasAlreadyAccepted = Boolean(event.acceptedUserIds?.includes(userId));
+
+    // Gộp $pull và $addToSet vào 1 lệnh findByIdAndUpdate nguyên tử duy nhất (các field tách biệt nhau)
+    // để tránh 1 user nằm đồng thời trong 2 mảng hoặc tạm thời biến mất giữa 2 lệnh ghi.
+    let updateOp: Record<string, Record<string, string>>;
+    if (status === "ACCEPTED") {
+      const addToSetFields: Record<string, string> = {
         acceptedUserIds: userId,
-        declinedUserIds: userId,
-      },
-    });
+      };
+      // Khi mới chấp nhận lần đầu thì tự động bật thông báo; nếu đã chấp nhận trước đó thì giữ nguyên cấu hình chuông
+      if (!wasAlreadyAccepted) {
+        addToSetFields.notificationsEnabledUserIds = userId;
+      }
+      updateOp = {
+        $pull: {
+          pendingUserIds: userId,
+          declinedUserIds: userId,
+        },
+        $addToSet: addToSetFields,
+      };
+    } else if (status === "DECLINED") {
+      updateOp = {
+        $pull: {
+          pendingUserIds: userId,
+          acceptedUserIds: userId,
+          notificationsEnabledUserIds: userId,
+        },
+        $addToSet: {
+          declinedUserIds: userId,
+        },
+      };
+    } else {
+      updateOp = {
+        $pull: {
+          acceptedUserIds: userId,
+          declinedUserIds: userId,
+          notificationsEnabledUserIds: userId,
+        },
+        $addToSet: {
+          pendingUserIds: userId,
+        },
+      };
+    }
 
-    // Phân loại mảng cần đẩy vào
-    let targetArray = "pendingUserIds";
-    if (status === "ACCEPTED") targetArray = "acceptedUserIds";
-    if (status === "DECLINED") targetArray = "declinedUserIds";
-
-    // Đẩy user vào mảng tương ứng
     const updatedEvent = await this.calendarEventModel.findByIdAndUpdate(
       eventId,
-      { $push: { [targetArray]: userId } },
+      updateOp,
       { new: true },
     );
 
@@ -1172,18 +1202,8 @@ export class CalendarService {
       status,
     });
 
-    // Cập nhật lại metadata acceptedUserIds trên Pinecone
-    this.vectorDbService
-      .updateAcceptedUsers(
-        eventId,
-        updatedEvent.hostId,
-        updatedEvent.acceptedUserIds || [],
-      )
-      .catch((err) => {
-        this.logger.warn(
-          `Failed to update accepted users vector on RSVP: ${err?.message}`,
-        );
-      });
+    // Đồng bộ metadata acceptedUserIds lên Pinecone theo cơ chế tuần tự hóa & đọc lại bản mới nhất theo từng eventId
+    this.scheduleAcceptedUsersVectorSync(eventId);
 
     // Đồng bộ lịch sang tất cả thiết bị khác của chính người phản hồi RSVP
     if (status === "ACCEPTED") {
@@ -1425,9 +1445,11 @@ export class CalendarService {
       {
         $addToSet: {
           pendingUserIds: { $each: newInviteeIds },
-          notificationsEnabledUserIds: { $each: newInviteeIds },
         },
-        $pull: { declinedUserIds: { $in: newInviteeIds } },
+        $pull: {
+          declinedUserIds: { $in: newInviteeIds },
+          notificationsEnabledUserIds: { $in: newInviteeIds },
+        },
       },
       { new: true },
     );
@@ -1557,18 +1579,8 @@ export class CalendarService {
       throw new AppException(ErrorCode.CALENDAR_EVENT_NOT_FOUND);
     }
 
-    // Cập nhật lại vector metadata khi thành viên rời lịch
-    this.vectorDbService
-      .updateAcceptedUsers(
-        eventId,
-        updatedEvent.hostId,
-        updatedEvent.acceptedUserIds || [],
-      )
-      .catch((err) => {
-        this.logger.warn(
-          `Failed to update accepted users vector on leave: ${err?.message}`,
-        );
-      });
+    // Đồng bộ lại vector metadata khi thành viên rời lịch (tuần tự hóa theo eventId để tránh ghi đè ngược)
+    this.scheduleAcceptedUsersVectorSync(eventId);
 
     // Phát event để xoá thông báo có referenceId là calendar event này
     this.eventEmitter.emit("notification.calendar_leave", {
@@ -1678,19 +1690,19 @@ export class CalendarService {
     }
 
     if (!isCanceled) {
-      // Tập hợp danh sách người dùng nhận thông báo
-      const declinedSet = new Set(event.declinedUserIds || []);
+      // Chỉ gửi thông báo bắt đầu cho người tổ chức (host) và những người đã chấp nhận tham gia (accepted)
+      const eligibleUserIds = new Set<string>(
+        [event.hostId, ...(event.acceptedUserIds || [])].filter(Boolean),
+      );
 
       // Lấy danh sách người dùng đã bật thông báo cho lịch này
-      // Đối với sự kiện cũ chưa có trường này, mặc định gồm host + accepted + pending
-      const enabledList = event.notificationsEnabledUserIds ?? [
-        event.hostId,
-        ...(event.acceptedUserIds || []),
-        ...(event.pendingUserIds || []),
-      ];
+      // Đối với sự kiện cũ chưa có trường này, mặc định gồm host + accepted
+      const enabledList =
+        event.notificationsEnabledUserIds ?? Array.from(eligibleUserIds);
 
-      const targetUserIds = Array.from(new Set(enabledList))
-        .filter((uid) => uid && !declinedSet.has(uid));
+      const targetUserIds = Array.from(new Set(enabledList)).filter(
+        (uid) => uid && eligibleUserIds.has(uid),
+      );
 
       if (targetUserIds.length > 0) {
         // Gửi thông báo CALENDAR_START tới các người dùng đã bật thông báo
@@ -1791,46 +1803,104 @@ export class CalendarService {
   }
 
   /**
-   * Bật hoặc tắt thông báo sự kiện cho một người dùng cụ thể
+   * Đồng bộ metadata acceptedUserIds lên Pinecone theo cơ chế tuần tự hóa + gộp (coalescing) theo từng eventId.
+   * Khi nhiều user cùng RSVP/rời lịch đồng thời, luôn đọc lại bản mới nhất từ MongoDB và đảm bảo
+   * không bao giờ có request chậm hơn ghi đè ngược metadata cũ lên Pinecone.
+   */
+  private scheduleAcceptedUsersVectorSync(eventId: string): void {
+    if (!eventId) return;
+    this.pineconeSyncDirty.add(eventId);
+    if (this.pineconeSyncInFlight.has(eventId)) {
+      return;
+    }
+
+    this.pineconeSyncInFlight.add(eventId);
+    void (async () => {
+      try {
+        while (this.pineconeSyncDirty.has(eventId)) {
+          this.pineconeSyncDirty.delete(eventId);
+
+          const latestEvent = await this.calendarEventModel
+            .findById(eventId)
+            .select("hostId acceptedUserIds")
+            .lean()
+            .exec();
+          if (!latestEvent) {
+            break;
+          }
+
+          await this.vectorDbService.updateAcceptedUsers(
+            eventId,
+            latestEvent.hostId,
+            latestEvent.acceptedUserIds || [],
+          );
+        }
+      } catch (err: any) {
+        this.logger.warn(
+          `Failed to sync accepted users vector for event ${eventId}: ${err?.message}`,
+        );
+      } finally {
+        this.pineconeSyncInFlight.delete(eventId);
+        if (this.pineconeSyncDirty.has(eventId)) {
+          this.scheduleAcceptedUsersVectorSync(eventId);
+        }
+      }
+    })();
+  }
+
+  /**
+   * Bật hoặc tắt thông báo sự kiện cho một người dùng cụ thể (dùng toán tử nguyên tử tránh lost update)
    */
   async toggleNotification(
     userId: string,
     eventId: string,
     enabled?: boolean,
   ) {
-    const event = await this.calendarEventModel.findById(eventId).exec();
-    if (!event) {
+    let targetEnabled: boolean;
+    if (enabled !== undefined) {
+      targetEnabled = Boolean(enabled);
+    } else {
+      const existing = await this.calendarEventModel
+        .findById(eventId)
+        .select("hostId acceptedUserIds notificationsEnabledUserIds")
+        .lean()
+        .exec();
+      if (!existing) {
+        throw new AppException(ErrorCode.CALENDAR_EVENT_NOT_FOUND);
+      }
+      const currentList = existing.notificationsEnabledUserIds ?? [
+        existing.hostId,
+        ...(existing.acceptedUserIds || []),
+      ];
+      targetEnabled = !currentList.includes(userId);
+    }
+
+    // Dùng $addToSet / $pull nguyên tử thay vì event.save() để không ghi đè mất cập nhật của người dùng khác
+    const updatedEvent = await this.calendarEventModel
+      .findByIdAndUpdate(
+        eventId,
+        targetEnabled
+          ? { $addToSet: { notificationsEnabledUserIds: userId } }
+          : { $pull: { notificationsEnabledUserIds: userId } },
+        { new: true },
+      )
+      .lean()
+      .exec();
+
+    if (!updatedEvent) {
       throw new AppException(ErrorCode.CALENDAR_EVENT_NOT_FOUND);
     }
 
-    // Nếu trường notificationsEnabledUserIds chưa khởi tạo (sự kiện cũ), mặc định gồm host + accepted + pending
-    const currentList = event.notificationsEnabledUserIds ?? [
-      event.hostId,
-      ...(event.acceptedUserIds || []),
-      ...(event.pendingUserIds || []),
-    ];
-
-    const isCurrentlyEnabled = currentList.includes(userId);
-    const targetEnabled = enabled !== undefined ? enabled : !isCurrentlyEnabled;
-
-    let updatedList: string[];
-    if (targetEnabled) {
-      updatedList = Array.from(new Set([...currentList, userId]));
-    } else {
-      updatedList = currentList.filter((id) => id !== userId);
-    }
-
-    event.notificationsEnabledUserIds = updatedList;
-    await event.save();
-
     // Lấy thông tin host để trả về đầy đủ format cho FE
     const hostUser = await this.userModel
-      .findOne({ supabaseId: event.hostId })
+      .findOne({ supabaseId: updatedEvent.hostId })
       .select("email displayName avatarUrl")
+      .lean()
       .exec();
 
     const eventWithHost = {
-      ...event.toObject(),
+      ...updatedEvent,
+      _id: updatedEvent._id.toString(),
       hostEmail: hostUser?.email || "",
       hostDisplayName:
         hostUser?.displayName || hostUser?.email?.split("@")[0] || "",
@@ -1841,7 +1911,7 @@ export class CalendarService {
     this.appGateway.server
       .to(`user_${userId}`)
       .emit("calendar_event_updated", {
-        eventId: event._id.toString(),
+        eventId: updatedEvent._id.toString(),
         updateType: "all",
         event: eventWithHost,
       });

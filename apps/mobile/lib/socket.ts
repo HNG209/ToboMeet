@@ -1,7 +1,7 @@
 import { io } from "socket.io-client";
 
 const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || "https://dolphin-paternity-estrogen.ngrok-free.dev/api";
-const SOCKET_URL = API_BASE_URL.replace("/api", "");
+const SOCKET_URL = API_BASE_URL.replace(/\/api\/?$/, "");
 
 console.log("[socket] Connecting to Socket.io at:", SOCKET_URL);
 
