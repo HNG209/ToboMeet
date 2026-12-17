@@ -1,9 +1,9 @@
 {
   "name": "desktop",
   "productName": "ToboMeet",
-  "version": "0.1.0",
-  "description": "ToboMeet Desktop App - Electron wrapper for Next.js",
-  "author": "HueVuong",
+  "version": "0.2.0",
+  "description": "ToboMeet Desktop",
+  "author": "TeamTobo",
   "main": "main.js",
   "private": true,
   "scripts": {

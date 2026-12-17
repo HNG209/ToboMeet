@@ -1,5 +1,5 @@
 const { app, session } = require("electron");
-const { APP_NAME, APP_ID } = require("./src/constants");
+const { APP_NAME, APP_ID, CLIENT_ORIGIN, isDev } = require("./src/constants");
 const {
   createMainWindow,
   getMainWindow,
@@ -104,11 +104,56 @@ async function handleQuit() {
 }
 
 app.whenReady().then(() => {
-  // 1. Configure session permissions
+  // 1. Configure session permissions (media, clipboard, fullscreen, notifications, audio output)
   const meetingSession = session.fromPartition("persist:tobomeet");
-  meetingSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(permission === "media");
-  });
+  const allowedOrigins = new Set([new URL(CLIENT_ORIGIN).origin]);
+  if (isDev) {
+    allowedOrigins.add("http://localhost:3000");
+    allowedOrigins.add("http://127.0.0.1:3000");
+  }
+  const allowedPermissions = new Set([
+    "media",
+    "mediaKeySystem",
+    "display-capture",
+    "clipboard-sanitized-write",
+    "clipboard-write",
+    "clipboard-read",
+    "fullscreen",
+    "notifications",
+    "speaker-selection",
+    "screen-wake-lock",
+  ]);
+  const isTrustedOrigin = (webContents, urlOrOrigin) => {
+    const candidate = urlOrOrigin || webContents?.getURL?.() || "";
+    if (!candidate) return false;
+    try {
+      return allowedOrigins.has(new URL(candidate).origin);
+    } catch {
+      return false;
+    }
+  };
+
+  meetingSession.setPermissionCheckHandler(
+    (webContents, permission, requestingOrigin, details) => {
+      if (!allowedPermissions.has(permission)) return false;
+      return isTrustedOrigin(
+        webContents,
+        requestingOrigin || details?.securityOrigin || details?.requestingUrl,
+      );
+    },
+  );
+
+  meetingSession.setPermissionRequestHandler(
+    (webContents, permission, callback, details) => {
+      const granted =
+        allowedPermissions.has(permission) &&
+        isTrustedOrigin(
+          webContents,
+          details?.requestingUrl || details?.securityOrigin,
+        );
+      callback(granted);
+    },
+  );
 
   // 2. Initialize screen sharing, recording, external browser auth, auto-updater, and app maintenance handlers
   setupScreenShareHandler(meetingSession);
