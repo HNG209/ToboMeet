@@ -2,6 +2,9 @@
 
 import { createClient } from "@/lib/supabase/server";
 
+const NESTJS_BASE_URL =
+  process.env.NESTJS_BASE_URL || "http://localhost:3001/api";
+
 export interface UserAuthInfoResult {
   success: boolean;
   providers: string[];
@@ -62,6 +65,9 @@ export async function getUserAuthInfo(): Promise<UserAuthInfoResult> {
     if (user.app_metadata?.provider) {
       detected.add(user.app_metadata.provider.toLowerCase());
     }
+    if (user.app_metadata?.has_password === true) {
+      detected.add("email");
+    }
 
     // 4. Fallback if user has email and no oauth provider detected
     if (detected.size === 0 && user.email) {
@@ -102,32 +108,53 @@ export async function updateUserPassword({
 }): Promise<{ success: boolean; error?: string; isWrongCurrent?: boolean }> {
   try {
     const supabase = await createClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
 
-    const payload: { password: string; current_password?: string } = {
-      password: newPassword.trim(),
-    };
-
-    if (currentPassword && currentPassword.trim()) {
-      payload.current_password = currentPassword.trim();
+    if (!session?.access_token) {
+      return {
+        success: false,
+        error: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+      };
     }
 
-    const { error } = await supabase.auth.updateUser(payload);
+    const res = await fetch(`${NESTJS_BASE_URL}/users/me/password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        newPassword: newPassword.trim(),
+        currentPassword: currentPassword?.trim() || undefined,
+      }),
+      cache: "no-store",
+    });
 
-    if (error) {
-      console.error("[updateUserPassword] Supabase error:", error.message);
-      const msg = error.message.toLowerCase();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const rawMessage = Array.isArray(data?.message)
+        ? data.message[0]
+        : data?.message || data?.error || "Không thể cập nhật mật khẩu.";
+      const msg = String(rawMessage).toLowerCase();
       const isWrongCurrent =
+        Boolean(data?.isWrongCurrent) ||
         msg.includes("current") ||
+        msg.includes("hiện tại") ||
         msg.includes("incorrect") ||
         msg.includes("invalid") ||
         msg.includes("wrong");
 
       return {
         success: false,
-        error: error.message,
+        error: rawMessage,
         isWrongCurrent,
       };
     }
+
+    // Làm mới session để cookie & JWT nhận ngay app_metadata.has_password = true
+    await supabase.auth.refreshSession().catch(() => {});
 
     return { success: true };
   } catch (err: any) {
@@ -148,18 +175,39 @@ export async function resetUserPasswordWithRecoverySession(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const supabase = await createClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
 
-    const { error } = await supabase.auth.updateUser({
-      password: newPassword.trim(),
+    if (!session?.access_token) {
+      return {
+        success: false,
+        error: "Phiên khôi phục đã hết hạn. Vui lòng xác thực OTP lại.",
+      };
+    }
+
+    const res = await fetch(`${NESTJS_BASE_URL}/users/me/password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        newPassword: newPassword.trim(),
+        isRecovery: true,
+      }),
+      cache: "no-store",
     });
 
-    if (error) {
-      console.error(
-        "[resetUserPasswordWithRecoverySession] Error:",
-        error.message,
-      );
-      return { success: false, error: error.message };
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const rawMessage = Array.isArray(data?.message)
+        ? data.message[0]
+        : data?.message || data?.error || "Không thể đặt lại mật khẩu.";
+      return { success: false, error: rawMessage };
     }
+
+    await supabase.auth.refreshSession().catch(() => {});
 
     return { success: true };
   } catch (err: any) {

@@ -531,6 +531,15 @@ export class UsersService {
         }
       }
 
+      // Self-healing: nếu user đăng nhập bằng mật khẩu nhưng app_metadata.has_password chưa bật
+      // (trường hợp tài khoản OAuth đã thiết lập mật khẩu từ trước), tự đồng bộ bất đồng bộ.
+      if (
+        methods.includes("password") &&
+        (payload.app_metadata as Record<string, any> | undefined)?.has_password !== true
+      ) {
+        this.markUserHasPasswordAsync(userId);
+      }
+
       const ipAddress = this.getRealIpAddress(clientIp);
 
       const sessionData = {
@@ -1390,6 +1399,23 @@ export class UsersService {
       this.logger.warn("Lỗi khi đồng bộ metadata sang Supabase: " + String(err));
     }
 
+    // Phát sự kiện bất đồng bộ qua userId để đồng bộ tên / avatar tức thì sang các thiết bị khác
+    if (user.supabaseId) {
+      this.appGateway.emitToUsersAsync(
+        [user.supabaseId],
+        "user_profile_updated",
+        {
+          userId: user.supabaseId,
+          ...(data.displayName !== undefined
+            ? { displayName: user.displayName }
+            : {}),
+          ...(data.avatarUrl !== undefined
+            ? { avatarUrl: user.avatarUrl }
+            : {}),
+        },
+      );
+    }
+
     return {
       _id: user._id.toString(),
       supabaseId: user.supabaseId,
@@ -1399,5 +1425,201 @@ export class UsersService {
       role: user.role,
       hasUnreadNotifications: user.hasUnreadNotifications,
     };
+  }
+
+  /**
+   * Đánh dấu bất đồng bộ app_metadata.has_password = true trên Supabase (chỉ Service Role ghi được).
+   */
+  private markUserHasPasswordAsync(userId: string): void {
+    if (!userId) return;
+    setImmediate(async () => {
+      try {
+        const {
+          data: { user: sbUser },
+          error,
+        } = await this.supabaseAdmin.auth.admin.getUserById(userId);
+        if (error || !sbUser) return;
+        if (sbUser.app_metadata?.has_password === true) return;
+
+        await this.supabaseAdmin.auth.admin.updateUserById(userId, {
+          app_metadata: {
+            ...(sbUser.app_metadata || {}),
+            has_password: true,
+          },
+        });
+      } catch (err) {
+        this.logger.warn(
+          `[UsersService] Failed to backfill app_metadata.has_password for ${userId}: ${String(err)}`,
+        );
+      }
+    });
+  }
+
+  /**
+   * Thiết lập mật khẩu lần đầu (tài khoản OAuth), đổi mật khẩu hoặc đặt lại mật khẩu qua recovery session.
+   * Sử dụng Supabase Admin API để cập nhật password + app_metadata.has_password = true nguyên tử.
+   */
+  async updateMyPassword(
+    userId: string,
+    accessToken: string | undefined,
+    body: {
+      newPassword?: string;
+      currentPassword?: string;
+      isRecovery?: boolean;
+    },
+  ): Promise<{ success: boolean; hasPassword: boolean }> {
+    const newPassword = (body?.newPassword || "").trim();
+    const currentPassword = (body?.currentPassword || "").trim();
+
+    if (!newPassword || newPassword.length < 6) {
+      throw new BadRequestException("Mật khẩu mới phải có ít nhất 6 ký tự.");
+    }
+
+    const {
+      data: { user: sbUser },
+      error: getUserError,
+    } = await this.supabaseAdmin.auth.admin.getUserById(userId);
+
+    if (getUserError || !sbUser) {
+      throw new BadRequestException(
+        "Không tìm thấy thông tin tài khoản trên hệ thống xác thực.",
+      );
+    }
+
+    const hasEmailIdentity =
+      Array.isArray(sbUser.identities) &&
+      sbUser.identities.some(
+        (id: { provider?: string }) => id?.provider?.toLowerCase() === "email",
+      );
+    const userHasPassword =
+      sbUser.app_metadata?.has_password === true || hasEmailIdentity;
+
+    // Nếu client báo đây là phiên recovery (quên mật khẩu qua OTP), bắt buộc kiểm tra JWT amr claim
+    let isValidRecoverySession = false;
+    if (body?.isRecovery && accessToken) {
+      try {
+        const parts = accessToken.split(".");
+        if (parts.length === 3) {
+          const decoded = JSON.parse(
+            Buffer.from(parts[1], "base64").toString("utf8"),
+          );
+          const amr: any[] = Array.isArray(decoded?.amr) ? decoded.amr : [];
+          const methods = amr
+            .map((a) => (typeof a === "string" ? a : a?.method))
+            .filter(Boolean);
+          isValidRecoverySession =
+            methods.includes("recovery") || methods.includes("otp");
+        }
+      } catch {
+        isValidRecoverySession = false;
+      }
+    }
+
+    // Nếu user đã có mật khẩu và không phải phiên recovery -> bắt buộc xác thực mật khẩu hiện tại
+    if (!isValidRecoverySession && userHasPassword) {
+      if (!currentPassword) {
+        throw new BadRequestException({
+          message: "Vui lòng nhập mật khẩu hiện tại.",
+          isWrongCurrent: true,
+        });
+      }
+
+      if (currentPassword === newPassword) {
+        throw new BadRequestException(
+          "Mật khẩu mới không được trùng với mật khẩu hiện tại.",
+        );
+      }
+
+      if (!sbUser.email) {
+        throw new BadRequestException(
+          "Tài khoản chưa có địa chỉ email hợp lệ.",
+        );
+      }
+
+      const verifyKey =
+        this.configService.get<string>("SUPABASE_ANON_KEY") ||
+        this.supabaseServiceKey;
+      const verifyClient = createClient(this.supabaseUrl, verifyKey, {
+        auth: {
+          autoRefreshToken: false,
+          persistSession: false,
+        },
+      });
+
+      const { data: verifyData, error: verifyError } =
+        await verifyClient.auth.signInWithPassword({
+          email: sbUser.email,
+          password: currentPassword,
+        });
+
+      if (verifyError || !verifyData?.user) {
+        throw new BadRequestException({
+          message: "Mật khẩu hiện tại không chính xác.",
+          isWrongCurrent: true,
+        });
+      }
+
+      // Dọn session tạm vừa dùng để verify mật khẩu
+      if (verifyData?.session?.access_token) {
+        await verifyClient.auth.signOut({ scope: "local" }).catch(() => {});
+      }
+    }
+
+    if (!accessToken) {
+      throw new UnauthorizedException("Thiếu token xác thực phiên đăng nhập.");
+    }
+
+    // 1. Cập nhật mật khẩu qua GoTrue user endpoint (PUT /auth/v1/user) bằng chính access_token hiện tại
+    // để Supabase GIỮ NGUYÊN session & refresh token của thiết bị đang thao tác
+    // (dùng admin.updateUserById({ password }) sẽ khiến GoTrue thu hồi toàn bộ session và làm thiết bị bị logout).
+    const apiKey =
+      this.configService.get<string>("SUPABASE_ANON_KEY") ||
+      this.supabaseServiceKey;
+
+    const updateRes = await fetch(`${this.supabaseUrl}/auth/v1/user`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: apiKey,
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        password: newPassword,
+      }),
+    });
+
+    if (!updateRes.ok) {
+      const errBody = await updateRes.json().catch(() => ({}));
+      const errMsg =
+        errBody?.msg ||
+        errBody?.message ||
+        errBody?.error_description ||
+        "Không thể cập nhật mật khẩu.";
+      throw new BadRequestException(errMsg);
+    }
+
+    // 2. Đóng dấu app_metadata.has_password = true riêng qua Service Role
+    // (KHÔNG truyền field `password` nên hoàn toàn không thu hồi session)
+    const { error: metaError } =
+      await this.supabaseAdmin.auth.admin.updateUserById(userId, {
+        app_metadata: {
+          ...(sbUser.app_metadata || {}),
+          has_password: true,
+        },
+      });
+
+    if (metaError) {
+      this.logger.warn(
+        `[UsersService] Đã đổi mật khẩu cho ${userId} nhưng cập nhật app_metadata.has_password thất bại: ${metaError.message}`,
+      );
+    }
+
+    // Đồng bộ trạng thái đã liên kết Email & Mật khẩu sang các thiết bị khác
+    this.appGateway.emitToUsersAsync([userId], "user_profile_updated", {
+      userId,
+      hasPassword: true,
+    });
+
+    return { success: true, hasPassword: true };
   }
 }

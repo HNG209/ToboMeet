@@ -252,6 +252,30 @@ export default function EditProfileModal({
     }
   }, [isOpen, user?._id, user?.email, fetchAuthProviders]);
 
+  // Đồng bộ tức thì khi thiết bị khác vừa thiết lập mật khẩu
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePasswordLinked = () => {
+      const key = user?._id || user?.email;
+      setHasPassword(true);
+      setConnectedProviders((prev) => {
+        const next = new Set(prev);
+        next.add("email");
+        if (key) {
+          authInfoCache.set(key, {
+            providers: Array.from(next),
+            hasPassword: true,
+          });
+        }
+        return next;
+      });
+    };
+    window.addEventListener("user_profile_password_linked", handlePasswordLinked);
+    return () => {
+      window.removeEventListener("user_profile_password_linked", handlePasswordLinked);
+    };
+  }, [user?._id, user?.email]);
+
   if (!isOpen) return null;
 
   // Handle Display Name save

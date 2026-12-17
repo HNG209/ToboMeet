@@ -226,6 +226,40 @@ export async function verifyPasswordResetOtp(email: string, token: string) {
 // Cập nhật mật khẩu mới (Sử dụng recovery session được cấp từ bước xác thực OTP)
 export async function updatePassword(password: string) {
   const supabase = await createClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  if (session?.access_token) {
+    const nestBaseUrl =
+      process.env.NESTJS_BASE_URL || "http://localhost:3001/api";
+    const res = await fetch(`${nestBaseUrl}/users/me/password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        newPassword: password.trim(),
+        isRecovery: true,
+      }),
+      cache: "no-store",
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const rawMsg = String(data?.message || "");
+      console.error("Lỗi cập nhật mật khẩu:", rawMsg);
+      const errorMessage = rawMsg.includes("trùng")
+        ? "new_password_must_be_different"
+        : "password_update_failed";
+      return { success: false, error: errorMessage };
+    }
+
+    // Đăng xuất session phục hồi sau khi đổi mật khẩu xong
+    await supabase.auth.signOut({ scope: "local" });
+    return { success: true };
+  }
 
   const { error } = await supabase.auth.updateUser({
     password,

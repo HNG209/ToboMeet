@@ -14,9 +14,10 @@ import { Feather, MaterialCommunityIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import * as ImagePicker from "expo-image-picker";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import { toast } from "../../lib/toast";
 import { supabase, supabaseAuth } from "../../lib/supabase";
+import { socket } from "../../lib/socket";
 import {
   useGetMeQuery,
   useUpdateProfileMutation,
@@ -97,6 +98,9 @@ export default function ProfileScreen() {
           if (user.app_metadata?.provider) {
             detected.add(user.app_metadata.provider.toLowerCase());
           }
+          if (user.app_metadata?.has_password === true) {
+            detected.add("email");
+          }
 
           if (detected.size === 0 && user.email) {
             detected.add("email");
@@ -114,8 +118,18 @@ export default function ProfileScreen() {
     };
 
     fetchIdentities();
+
+    const handleProfileUpdated = (data: { hasPassword?: boolean }) => {
+      if (data?.hasPassword === true && mounted) {
+        setHasPassword(true);
+        setProviders((prev) => (prev.includes("email") ? prev : [...prev, "email"]));
+      }
+    };
+    socket.on("user_profile_updated", handleProfileUpdated);
+
     return () => {
       mounted = false;
+      socket.off("user_profile_updated", handleProfileUpdated);
     };
   }, []);
 
@@ -269,7 +283,9 @@ export default function ProfileScreen() {
       console.error("[ProfileScreen] Change password error:", err);
       const msg = (err?.message || "").toLowerCase();
       const isWrongCurrent =
+        Boolean(err?.isWrongCurrent) ||
         msg.includes("current") ||
+        msg.includes("hiện tại") ||
         msg.includes("incorrect") ||
         msg.includes("invalid") ||
         msg.includes("wrong");

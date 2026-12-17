@@ -86,42 +86,119 @@ export const supabaseAuth = {
 
   /**
    * 3. Đặt mật khẩu mới (dành cho luồng quên mật khẩu / recovery session).
-   * Sau khi đặt mật khẩu mới thành công, tự động đăng xuất để người dùng đăng nhập lại.
+   * Đi qua BE POST /users/me/password để đóng dấu app_metadata.has_password = true,
+   * sau đó đăng xuất để người dùng đăng nhập lại.
    */
   async updatePassword(password: string) {
-    const { error } = await supabase.auth.updateUser({ password });
-    if (error) throw new Error(error.message);
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    const apiBaseUrl = process.env.EXPO_PUBLIC_API_URL;
+    if (session?.access_token && apiBaseUrl) {
+      const res = await fetch(`${apiBaseUrl}/users/me/password`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          newPassword: password.trim(),
+          isRecovery: true,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = Array.isArray(data?.message)
+          ? data.message[0]
+          : data?.message || "Không thể cập nhật mật khẩu.";
+        throw new Error(msg);
+      }
+    } else {
+      const { error } = await supabase.auth.updateUser({ password });
+      if (error) throw new Error(error.message);
+    }
 
     await supabase.auth.signOut({ scope: "local" });
   },
 
   /**
    * 4. Cập nhật hoặc thiết lập mật khẩu khi đang đăng nhập (Profile / Settings).
-   * - Nếu tài khoản đã có mật khẩu: Bắt buộc truyền currentPassword.
-   * - Nếu tài khoản OAuth chưa có mật khẩu: Không cần currentPassword.
-   * Supabase tự động cập nhật session trong AsyncStorage mà không đăng xuất.
+   * Đi qua BE POST /users/me/password để cập nhật password + app_metadata.has_password = true nguyên tử,
+   * sau đó làm mới session trong AsyncStorage mà không đăng xuất.
    */
   async updateUserPassword(newPassword: string, currentPassword?: string) {
-    const payload: { password: string; current_password?: string } = {
-      password: newPassword.trim(),
-    };
-    if (currentPassword && currentPassword.trim()) {
-      payload.current_password = currentPassword.trim();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (!session?.access_token) {
+      throw new Error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
     }
-    const { data, error } = await supabase.auth.updateUser(payload);
-    if (error) throw error;
+
+    const apiBaseUrl = process.env.EXPO_PUBLIC_API_URL;
+    const res = await fetch(`${apiBaseUrl}/users/me/password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        newPassword: newPassword.trim(),
+        currentPassword: currentPassword?.trim() || undefined,
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = Array.isArray(data?.message)
+        ? data.message[0]
+        : data?.message || "Không thể cập nhật mật khẩu.";
+      const err: any = new Error(msg);
+      err.isWrongCurrent = Boolean(data?.isWrongCurrent);
+      throw err;
+    }
+
+    await supabase.auth.refreshSession().catch(() => {});
     return data;
   },
 
   /**
    * 5. Đặt lại mật khẩu khi đang có recovery session (dành cho người dùng đang đăng nhập đổi mật khẩu qua OTP).
-   * Supabase tự động cập nhật mật khẩu và làm mới session trong AsyncStorage mà KHÔNG đăng xuất.
+   * Đi qua BE POST /users/me/password để đóng dấu app_metadata.has_password = true và giữ nguyên phiên đăng nhập.
    */
   async resetPasswordStayLoggedIn(newPassword: string) {
-    const { data, error } = await supabase.auth.updateUser({
-      password: newPassword.trim(),
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (!session?.access_token) {
+      throw new Error("Phiên khôi phục đã hết hạn. Vui lòng thử lại.");
+    }
+
+    const apiBaseUrl = process.env.EXPO_PUBLIC_API_URL;
+    const res = await fetch(`${apiBaseUrl}/users/me/password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        newPassword: newPassword.trim(),
+        isRecovery: true,
+      }),
     });
-    if (error) throw error;
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = Array.isArray(data?.message)
+        ? data.message[0]
+        : data?.message || "Không thể đặt lại mật khẩu.";
+      throw new Error(msg);
+    }
+
+    await supabase.auth.refreshSession().catch(() => {});
     return data;
   },
 };

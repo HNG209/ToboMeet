@@ -628,10 +628,14 @@ export class AdminService {
     // Sinh mật khẩu ngẫu nhiên
     const randomPassword = this.generateRandomPassword();
 
-    // Cập nhật trực tiếp mật khẩu người dùng trên Supabase qua Admin Auth API
+    // Cập nhật trực tiếp mật khẩu người dùng trên Supabase qua Admin Auth API kèm app_metadata.has_password = true
     const { error: resetError } =
       await this.supabaseAdmin.auth.admin.updateUserById(user.supabaseId, {
         password: randomPassword,
+        app_metadata: {
+          ...(sbUser.app_metadata || {}),
+          has_password: true,
+        },
       });
 
     if (resetError) {

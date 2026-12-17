@@ -12,7 +12,7 @@ import {
 import { Feather } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import { DirectMessageResponse, ChatAttachment } from "../../types/chat";
 import { useGetChatUploadUrlMutation } from "../../lib/redux/api/directChatApi";
 import { useTranslation } from "react-i18next";

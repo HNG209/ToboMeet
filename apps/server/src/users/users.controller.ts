@@ -237,4 +237,26 @@ export class UsersController {
   ) {
     return this.usersService.updateProfile(req.user.id, body);
   }
+
+  /**
+   * POST /api/users/me/password
+   * Thiết lập hoặc đổi mật khẩu qua Service Role và đóng dấu app_metadata.has_password = true
+   * (chống client tự giả mạo user_metadata và giúp tài khoản OAuth hiển thị đúng trạng thái liên kết Email & Mật khẩu)
+   */
+  @UseGuards(SupabaseGuard, ThrottlerGuard)
+  @Throttle({ algorithm: "token-bucket", capacity: 10, refillRate: 1 })
+  @Post("me/password")
+  async updateMyPassword(
+    @Request() req,
+    @Body()
+    body: {
+      newPassword?: string;
+      currentPassword?: string;
+      isRecovery?: boolean;
+    },
+  ) {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.split(" ")[1];
+    return this.usersService.updateMyPassword(req.user.id, token, body || {});
+  }
 }

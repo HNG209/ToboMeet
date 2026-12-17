@@ -144,7 +144,18 @@ export const usersApi = baseApi.injectEndpoints({
         method: "PUT",
         data,
       }),
-      invalidatesTags: ["User"],
+      async onQueryStarted(_arg, { dispatch, queryFulfilled }) {
+        try {
+          const { data: updatedUser } = await queryFulfilled;
+          dispatch(
+            usersApi.util.updateQueryData("getMe", undefined, (draft) => {
+              if (!draft) return;
+              draft.displayName = updatedUser.displayName;
+              draft.avatarUrl = updatedUser.avatarUrl;
+            }),
+          );
+        } catch {}
+      },
     }),
   }),
   overrideExisting: false,

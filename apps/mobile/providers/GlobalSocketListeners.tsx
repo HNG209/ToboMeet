@@ -9,6 +9,7 @@ import { useDirectChatSyncSocket } from "../hooks/socket/useDirectChatSyncSocket
 import { useNewsFeedSyncSocket } from "../hooks/socket/useNewsFeedSyncSocket";
 import { useChannelFilesSyncSocket } from "../hooks/socket/useChannelFilesSyncSocket";
 import { useAssignmentsSyncSocket } from "../hooks/socket/useAssignmentsSyncSocket";
+import { useUserProfileSyncSocket } from "../hooks/socket/useUserProfileSyncSocket";
 
 // Lắng nghe các sự kiện toàn cục (tất cả mọi trang)
 export function GlobalSocketListeners() {
@@ -21,6 +22,7 @@ export function GlobalSocketListeners() {
   useNewsFeedSyncSocket(); // Đồng bộ bài viết / bình luận / cảm xúc toàn cục (kể cả khi ngoài phòng)
   useChannelFilesSyncSocket(); // Đồng bộ tệp kênh (upload, đổi tên, xóa, ghim) toàn cục (kể cả khi ngoài phòng)
   useAssignmentsSyncSocket(); // Đồng bộ bài tập / bài nộp / chấm điểm / bình luận toàn cục (kể cả khi ngoài phòng)
+  useUserProfileSyncSocket(); // Đồng bộ cập nhật tên hiển thị / avatar / mật khẩu giữa các thiết bị
 
   return null; // Component này không render UI
 }

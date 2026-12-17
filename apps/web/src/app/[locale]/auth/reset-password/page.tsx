@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { axiosInstance } from "@/lib/axios";
 import { Lock, Eye, EyeOff, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
 
@@ -36,22 +37,24 @@ export default function ResetPasswordPage() {
 
     setIsLoading(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password });
+      await axiosInstance.post("/users/me/password", {
+        newPassword: password.trim(),
+        isRecovery: true,
+      });
       setIsLoading(false);
-
-      if (error) {
-        setErrorMsg(error.message);
-      } else {
-        setSuccess(true);
-        // Đăng xuất để xóa session hiện tại sau khi đổi mật khẩu
-        await supabase.auth.signOut({ scope: "local" });
-        setTimeout(() => {
-          router.push("/login");
-        }, 3000);
-      }
+      setSuccess(true);
+      // Đăng xuất để xóa session hiện tại sau khi đổi mật khẩu
+      await supabase.auth.signOut({ scope: "local" });
+      setTimeout(() => {
+        router.push("/login");
+      }, 3000);
     } catch (err: any) {
       setIsLoading(false);
-      setErrorMsg(err.message || "Đã xảy ra lỗi khi cập nhật mật khẩu.");
+      setErrorMsg(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Đã xảy ra lỗi khi cập nhật mật khẩu.",
+      );
     }
   };
 
